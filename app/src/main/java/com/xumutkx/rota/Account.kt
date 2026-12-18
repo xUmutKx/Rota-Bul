@@ -83,7 +83,21 @@ fun AccountScreen() {
             }
         }
         item {
-            Text("Rota Bul 1.0", Modifier.fillMaxWidth().padding(24.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+            val ctx = LocalContext.current
+            val scope = rememberCoroutineScope()
+            var checking by remember { mutableStateOf(false) }
+            var msg by remember { mutableStateOf("") }
+            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Rota Bul v${Updater.versionName(ctx)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = {
+                    checking = true; msg = ""
+                    scope.launch { val r = Updater.check(ctx); checking = false; msg = if (Updater.latest == null) (if (r == null) "Bağlanılamadı" else "Güncelsin") else "" }
+                }, enabled = !checking) {
+                    Icon(Icons.Outlined.SystemUpdate, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp))
+                    Text(if (checking) "Denetleniyor…" else "Güncellemeleri denetle")
+                }
+                if (msg.isNotEmpty()) Text(msg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }

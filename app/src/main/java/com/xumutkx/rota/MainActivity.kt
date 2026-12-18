@@ -125,6 +125,7 @@ fun Root() {
     BackHandler(enabled = Nav.stack.isNotEmpty()) { Nav.back() }
     val ctx = LocalContext.current
     LaunchedEffect(Unit) { AlarmJob.schedule(ctx) }
+    UpdateDialogs()
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         AnimatedContent(
             targetState = top,
