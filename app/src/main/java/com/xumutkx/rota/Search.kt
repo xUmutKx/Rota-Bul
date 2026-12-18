@@ -6,6 +6,8 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -77,36 +80,26 @@ fun SearchScreen(mode: Mode) {
     var picker by remember { mutableIntStateOf(0) } // 1 from, 2 to
     var cal by remember { mutableStateOf(false) }
     val recents = Store.recents.filter { it.mode == mode }
+    val favs = Store.favs.filter { it.mode == mode }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        item {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 12.dp, bottom = 8.dp)) {
-                Logo(40)
-                Text(when (mode) { Mode.FLIGHT -> "Uçak bileti"; Mode.BUS -> "Otobüs bileti"; Mode.HOTEL -> "Otel & hostel" },
-                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                Text(when (mode) {
-                    Mode.FLIGHT -> if (Store.settings.smartSrc) "Rotaya göre akıllı kaynak + ayrı bilet" else "${Sources.of(mode).count { it.parser >= 0 && Store.isOn(it) }} kaynak + akıllı ayrı bilet"
-                    Mode.BUS -> "Tüm firmalar, en ucuz sefer"
-                    Mode.HOTEL -> "Otel, hostel, yatakhane"
-                }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.padding(top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Logo(28); Spacer(Modifier.width(10.dp))
+            Text(when (mode) { Mode.FLIGHT -> "Uçak bileti"; Mode.BUS -> "Otobüs bileti"; Mode.HOTEL -> "Otel & hostel" },
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            if (mode == Mode.FLIGHT) {
+                Spacer(Modifier.width(10.dp))
+                AssistChip(onClick = { if (Forms.flight.valid()) Nav.go(Screen.All) }, label = { Text("Hepsi") },
+                    leadingIcon = { Icon(Icons.Outlined.Apps, null, Modifier.size(16.dp)) })
             }
         }
-        val favs = Store.favs.filter { it.mode == mode }
-        if (favs.isNotEmpty()) item {
-            Column(Modifier.fillMaxWidth()) {
-                Text("Kayıtlı rotalar", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
-                    items(favs, key = { "f" + Store.favKey(it) }) { q ->
-                        ElevatedAssistChip(onClick = { f.load(q); startSearch(f.query()) },
-                            label = { Text(if (q.mode == Mode.HOTEL) q.toName else "${q.fromName} → ${q.toName}", maxLines = 1) },
-                            leadingIcon = { Icon(Icons.Filled.Star, null, Modifier.size(16.dp)) },
-                            modifier = Modifier.animateItem())
-                    }
+        if (favs.isNotEmpty() || recents.isNotEmpty()) {
+            LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
+                items(favs, key = { "f" + Store.favKey(it) }) { q ->
+                    InputChip(selected = true, onClick = { f.load(q); startSearch(f.query()) },
+                        label = { Text(if (q.mode == Mode.HOTEL) q.toName else "${q.fromName} → ${q.toName}", maxLines = 1) },
+                        leadingIcon = { Icon(Icons.Filled.Star, null, Modifier.size(16.dp)) }, modifier = Modifier.animateItem())
                 }
-            }
-        }
-        if (recents.isNotEmpty()) item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
                 items(recents, key = { it.key() }) { q ->
                     InputChip(selected = false, onClick = { f.load(q) },
                         label = { Text(if (q.mode == Mode.HOTEL) q.toName else "${q.fromName} → ${q.toName}", maxLines = 1) },
@@ -116,13 +109,25 @@ fun SearchScreen(mode: Mode) {
                 }
             }
         }
-        item { SearchCard(f, onPick = { picker = it }, onCal = { cal = true }) }
+        SearchCard(f, onPick = { picker = it }, onCal = { cal = true })
+        Spacer(Modifier.height(12.dp))
     }
     if (picker != 0) PlacePicker(mode, picker == 1 && mode != Mode.HOTEL, onDismiss = { picker = 0 }) { code, name ->
         if (picker == 1 && mode != Mode.HOTEL) { f.from = code; f.fromName = name } else { f.to = code; f.toName = name }
         picker = 0
     }
     if (cal) CalendarSheet(f) { cal = false }
+}
+
+@Composable
+fun LineToggle(icon: ImageVector, title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(14.dp)).clickable { onChange(!checked) }.padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(12.dp))
+        Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Switch(checked, onChange)
+    }
 }
 
 @Composable
@@ -134,7 +139,7 @@ fun SearchCard(f: Form, onPick: (Int) -> Unit, onCal: () -> Unit) {
             Box(Modifier.fillMaxWidth()) {
                 Column {
                     PlaceBox(Icons.Filled.FlightTakeoff.takeIf { f.mode == Mode.FLIGHT } ?: Icons.Filled.TripOrigin, "Nereden", f.fromName, f.from.takeIf { f.mode == Mode.FLIGHT } ?: "") { onPick(1) }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     PlaceBox(Icons.Filled.FlightLand.takeIf { f.mode == Mode.FLIGHT } ?: Icons.Filled.Place, "Nereye", f.toName, f.to.takeIf { f.mode == Mode.FLIGHT } ?: "") { onPick(2) }
                 }
                 FilledIconButton(
@@ -142,65 +147,55 @@ fun SearchCard(f: Form, onPick: (Int) -> Unit, onCal: () -> Unit) {
                         spin += 180f
                         val a = f.from; val an = f.fromName; f.from = f.to; f.fromName = f.toName; f.to = a; f.toName = an
                     },
-                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 18.dp).size(44.dp).border(4.dp, MaterialTheme.colorScheme.surfaceContainer, CircleShape)
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 14.dp).size(42.dp).border(4.dp, MaterialTheme.colorScheme.surfaceContainer, CircleShape)
                 ) { Icon(Icons.Filled.SwapVert, "Yön değiştir", Modifier.rotate(rot)) }
+            }
+            Spacer(Modifier.height(8.dp))
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(40.dp)) {
+                SegmentedButton(!f.round, { f.round = false }, SegmentedButtonDefaults.itemShape(0, 2), icon = {}) { Text("Tek yön") }
+                SegmentedButton(f.round, { f.round = true }, SegmentedButtonDefaults.itemShape(1, 2), icon = {}) { Text("Gidiş-dönüş") }
             }
         } else {
             PlaceBox(Icons.Filled.LocationCity, "Şehir / bölge", f.toName, "") { onPick(2) }
         }
-        Spacer(Modifier.height(10.dp))
-        if (f.mode != Mode.HOTEL) {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                SegmentedButton(!f.round, { f.round = false }, SegmentedButtonDefaults.itemShape(0, 2), icon = {}) { Text("Tek yön") }
-                SegmentedButton(f.round, { f.round = true }, SegmentedButtonDefaults.itemShape(1, 2), icon = {}) { Text("Gidiş-dönüş") }
-            }
-            Spacer(Modifier.height(10.dp))
-        }
+        Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DateBox(Modifier.weight(1f), if (f.mode == Mode.HOTEL) "Giriş" else "Gidiş", f.date, onCal)
             AnimatedVisibility(f.round, Modifier.weight(1f), enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
                 DateBox(Modifier, if (f.mode == Mode.HOTEL) "Çıkış" else "Dönüş", f.ret, onCal)
             }
         }
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            Icon(Icons.Outlined.Group, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(8.dp))
-            Text(if (f.mode == Mode.HOTEL) "Kişi" else "Yolcu", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = { if (f.adults > 1) f.adults-- }) { Icon(Icons.Filled.Remove, null) }
-            AnimatedContent(f.adults, label = "pax") { Text("$it", style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(28.dp), textAlign = TextAlign.Center) }
-            IconButton(onClick = { if (f.adults < 9) f.adults++ }) { Icon(Icons.Filled.Add, null) }
-        }
-        when (f.mode) {
-            Mode.FLIGHT -> {
-                Text("Aktarma", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp, bottom = 6.dp))
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    listOf("Direkt", "En çok 1", "En çok 2").forEachIndexed { i, t ->
-                        SegmentedButton(f.stops == i, { f.stops = i }, SegmentedButtonDefaults.itemShape(i, 3), icon = {}) { Text(t, maxLines = 1) }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Group, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            IconButton(onClick = { if (f.adults > 1) f.adults-- }, Modifier.size(36.dp)) { Icon(Icons.Filled.Remove, null, Modifier.size(18.dp)) }
+            AnimatedContent(f.adults, label = "pax") { Text("$it", style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(20.dp), textAlign = TextAlign.Center) }
+            IconButton(onClick = { if (f.adults < 9) f.adults++ }, Modifier.size(36.dp)) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)) }
+            Spacer(Modifier.width(6.dp))
+            when (f.mode) {
+                Mode.FLIGHT -> SingleChoiceSegmentedButtonRow(Modifier.weight(1f).height(40.dp)) {
+                    listOf("Direkt", "1 akt.", "2 akt.").forEachIndexed { i, t ->
+                        SegmentedButton(f.stops == i, { f.stops = i }, SegmentedButtonDefaults.itemShape(i, 3), icon = {}) { Text(t, maxLines = 1, fontSize = 13.sp) }
                     }
                 }
-                Spacer(Modifier.height(4.dp))
-                AnimatedVisibility(f.stops > 0) {
-                    Toggle(Icons.Outlined.AltRoute, "Akıllı ayrı bilet", "Farklı firmalarla kendi aktarman (örn. Hindistan üzerinden) daha ucuzsa bulur", f.smart) { f.smart = it }
+                Mode.BUS -> SingleChoiceSegmentedButtonRow(Modifier.weight(1f).height(40.dp)) {
+                    SegmentedButton(f.gender == "E", { f.gender = "E" }, SegmentedButtonDefaults.itemShape(0, 2), icon = { Icon(Icons.Filled.Male, null, Modifier.size(16.dp)) }) { Text("Erkek") }
+                    SegmentedButton(f.gender == "K", { f.gender = "K" }, SegmentedButtonDefaults.itemShape(1, 2), icon = { Icon(Icons.Filled.Female, null, Modifier.size(16.dp)) }) { Text("Kadın") }
                 }
-            }
-            Mode.BUS -> {
-                Text("Koltuk tercihi için cinsiyet", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp, bottom = 6.dp))
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    SegmentedButton(f.gender == "E", { f.gender = "E" }, SegmentedButtonDefaults.itemShape(0, 2), icon = { Icon(Icons.Filled.Male, null) }) { Text("Erkek") }
-                    SegmentedButton(f.gender == "K", { f.gender = "K" }, SegmentedButtonDefaults.itemShape(1, 2), icon = { Icon(Icons.Filled.Female, null) }) { Text("Kadın") }
-                }
-            }
-            Mode.HOTEL -> {
-                Toggle(Icons.Outlined.Bed, "Sadece hostel", "Yatakhane / hostel tipleri", f.hostel) { f.hostel = it }
-                Toggle(Icons.Filled.Female, "Kadın yatakhanesi", "Female-only dorm geçenleri göster", f.female) { f.female = it; if (it) f.hostel = true }
+                Mode.HOTEL -> Spacer(Modifier.weight(1f))
             }
         }
-        Spacer(Modifier.height(14.dp))
+        when (f.mode) {
+            Mode.FLIGHT -> AnimatedVisibility(f.stops > 0) { LineToggle(Icons.Outlined.AltRoute, "Akıllı ayrı bilet", f.smart) { f.smart = it } }
+            Mode.HOTEL -> {
+                LineToggle(Icons.Outlined.Bed, "Sadece hostel", f.hostel) { f.hostel = it }
+            }
+            else -> {}
+        }
+        Spacer(Modifier.height(10.dp))
         Button(
             onClick = { startSearch(f.query()) }, enabled = f.valid(),
-            modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(18.dp)
+            modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(18.dp)
         ) {
             Icon(Icons.Filled.Search, null); Spacer(Modifier.width(8.dp))
             Text("En ucuzu bul", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
@@ -211,7 +206,7 @@ fun SearchCard(f: Form, onPick: (Int) -> Unit, onCal: () -> Unit) {
 @Composable
 fun PlaceBox(icon: ImageVector, label: String, name: String, code: String, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(onClick = onClick).padding(14.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -226,7 +221,7 @@ fun PlaceBox(icon: ImageVector, label: String, name: String, code: String, onCli
 
 @Composable
 fun DateBox(modifier: Modifier, label: String, date: String, onClick: () -> Unit) {
-    Column(modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(onClick = onClick).padding(14.dp)) {
+    Column(modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.CalendarMonth, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(6.dp))
@@ -239,39 +234,68 @@ fun DateBox(modifier: Modifier, label: String, date: String, onClick: () -> Unit
 @Composable
 fun PlacePicker(mode: Mode, isFrom: Boolean, onDismiss: () -> Unit, onPick: (String, String) -> Unit) {
     var q by remember { mutableStateOf("") }
+    var map by remember { mutableStateOf(false) }
+    val geo = remember { mutableStateListOf<GeoHit>() }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val kb = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(250); runCatching { focus.requestFocus() }; kb?.show() }
+    LaunchedEffect(q) {
+        geo.clear()
+        if (mode != Mode.FLIGHT && q.trim().length >= 3) {
+            kotlinx.coroutines.delay(450)
+            geo.addAll(Geo.search(q, mode == Mode.BUS))
+        }
+    }
+    val n = Places.norm(q)
+    val airports = if (mode == Mode.FLIGHT) Places.search(q) else emptyList()
+    val cities = when (mode) {
+        Mode.BUS -> Places.busCities.filter { n.isEmpty() || Places.norm(it.first).contains(n) }
+        Mode.HOTEL -> (Places.all.map { it.city } + Places.busCities.map { it.first }).distinct().filter { n.isEmpty() || Places.norm(it).contains(n) }.map { it to Places.slug(it) }
+        else -> emptyList()
+    }
+    fun pickFirst() {
+        when {
+            airports.isNotEmpty() -> onPick(airports[0].code, airports[0].city)
+            cities.isNotEmpty() -> onPick(cities[0].second, cities[0].first)
+            geo.isNotEmpty() -> geo[0].let { g -> onPick(Places.slug(g.name), if (mode == Mode.HOTEL && g.detail.isNotEmpty()) "${g.name}, ${g.detail.substringBefore(',')}" else g.name) }
+            q.isNotBlank() -> onPick(Places.slug(q), q.trim())
+        }
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.background) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f).padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f).padding(horizontal = 16.dp).imePadding()) {
             Text(if (mode == Mode.HOTEL) "Nerede kalacaksın?" else if (isFrom) "Nereden" else "Nereye",
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.CenterHorizontally))
             Spacer(Modifier.height(10.dp))
-            Field(q, "Ara", Icons.Filled.Search) { q = it }
+            OutlinedTextField(
+                value = q, onValueChange = { q = it }, singleLine = true,
+                placeholder = { Text(when (mode) { Mode.FLIGHT -> "Şehir, havalimanı ya da kod"; Mode.BUS -> "İl ya da ilçe"; Mode.HOTEL -> "Şehir, ilçe, semt, mekan" }) },
+                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                trailingIcon = { if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, null) } },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { pickFirst() }),
+                shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().focusRequester(focus)
+            )
             LazyColumn(Modifier.weight(1f)) {
-                when (mode) {
-                    Mode.FLIGHT -> {
-                        val metros = Places.search(q).groupBy { it.metro }.filter { it.value.size > 1 }
-                        items(Places.search(q), key = { it.code }) { p ->
-                            RowItem(Icons.Filled.LocalAirport, "${p.city} · ${p.code}", "${p.name}, ${p.country}" + if (metros.containsKey(p.metro)) " · şehirde başka havalimanı var" else "", onClick = { onPick(p.code, p.city) })
-                        }
+                item { RowItem(Icons.Filled.Map, "Haritadan seç", "Haritada dokunduğun yer", onClick = { kb?.hide(); map = true }) }
+                if (mode == Mode.FLIGHT) {
+                    val metros = airports.groupBy { it.metro }.filter { it.value.size > 1 }
+                    items(airports, key = { it.code }) { p ->
+                        RowItem(Icons.Filled.LocalAirport, "${p.city} · ${p.code}", "${p.name}, ${p.country}" + if (metros.containsKey(p.metro)) " · şehirde başka havalimanı var" else "", onClick = { onPick(p.code, p.city) })
                     }
-                    Mode.BUS -> {
-                        val n = Places.norm(q)
-                        val list = Places.busCities.filter { n.isEmpty() || Places.norm(it.first).contains(n) }
-                        items(list, key = { it.second }) { c -> RowItem(Icons.Filled.LocationCity, c.first, onClick = { onPick(c.second, c.first) }) }
-                        if (q.isNotBlank() && list.none { Places.norm(it.first) == n }) item {
-                            RowItem(Icons.Filled.Edit, "\"$q\" kullan", "Listede olmayan ilçe/şehir", onClick = { onPick(Places.slug(q), q.trim()) })
-                        }
+                } else {
+                    items(cities.take(30), key = { "c" + it.second }) { c -> RowItem(Icons.Filled.LocationCity, c.first, onClick = { onPick(c.second, c.first) }) }
+                    if (geo.isNotEmpty()) item { SectionLabel("İlçe, semt ve yerler") }
+                    items(geo, key = { "g" + it.name + it.detail + it.lat }) { g ->
+                        RowItem(if (g.kind in listOf("hotel", "tourism", "amenity", "attraction")) Icons.Filled.Place else Icons.Filled.LocationOn, g.name, g.detail,
+                            onClick = { onPick(Places.slug(g.name), if (mode == Mode.HOTEL && g.detail.isNotEmpty()) "${g.name}, ${g.detail.substringBefore(',')}" else g.name) })
                     }
-                    Mode.HOTEL -> {
-                        if (q.isNotBlank()) item { RowItem(Icons.Filled.Search, "\"${q.trim()}\"", "Bu konumu ara", onClick = { onPick(Places.slug(q), q.trim()) }) }
-                        val cities = (Places.all.map { it.city } + Places.busCities.map { it.first }).distinct()
-                            .filter { q.isBlank() || Places.norm(it).contains(Places.norm(q)) }
-                        items(cities, key = { "c$it" }) { c -> RowItem(Icons.Filled.LocationCity, c, onClick = { onPick(Places.slug(c), c) }) }
-                    }
+                    if (q.isNotBlank()) item { RowItem(Icons.Filled.Edit, "\"${q.trim()}\" kullan", "Yazdığın gibi ara", onClick = { onPick(Places.slug(q), q.trim()) }) }
                 }
             }
         }
     }
+    if (map) MapPickDialog(mode, onDismiss = { map = false }) { code, name -> map = false; onPick(code, name) }
 }
 
 // ------------------------------------------------------------- price calendar

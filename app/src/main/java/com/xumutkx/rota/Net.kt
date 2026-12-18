@@ -131,20 +131,31 @@ object WebEngine {
 
     const val GF_JS = """(function(){var o=[];var s={};document.querySelectorAll('[aria-label]').forEach(function(e){var a=e.getAttribute('aria-label');if(a&&a.indexOf('Turkish lira')>=0&&a.indexOf('Leaves')>=0&&!s[a]){s[a]=1;o.push(a);}});return JSON.stringify(o.slice(0,80));})()"""
 
+    /** Card detection: every price is mapped to its repeating list item (sibling cards with the same signature). */
     const val GENERIC_JS = """(function(){
-var re=/(?:(?:₺|TL|TRY)\s?([0-9][0-9.,]{1,10}))|(?:([0-9][0-9.,]{1,10})\s?(?:TL|₺|TRY))/;
-var out=[],seen={};var els=document.body?document.body.getElementsByTagName('*'):[];
-for(var i=0;i<els.length&&out.length<90;i++){var e=els[i];
- if(e.children.length>3)continue;var tag=e.tagName;if(tag=='SCRIPT'||tag=='STYLE'||tag=='OPTION')continue;
- var t=(e.innerText||'').trim();if(!t||t.length>32)continue;var m=t.match(re);if(!m)continue;
- if(e.closest&&e.closest('s,del,strike'))continue;var st=getComputedStyle(e);if(st&&st.textDecorationLine&&st.textDecorationLine.indexOf('line-through')>=0)continue;
- var NT=__NT__;var c=e,cx='';for(var k=0;k<11&&c.parentElement;k++){var pc=c.parentElement;var it=(pc.innerText||'');if(it.length>1600)break;c=pc;cx=it;var nl=it.split('\n').length;
-  if(NT){var tm=it.match(/\b\d{1,2}:\d{2}\b/g);if(tm&&tm.length>=2&&nl>=4&&it.length>=60)break;}else if(it.length>=90&&nl>=4)break;}
- if(cx.length>800)cx=cx.substring(0,800);
- var pv=m[1]||m[2];var key=pv+'|'+cx.substring(0,90);if(seen[key])continue;seen[key]=1;
- var a=(c.tagName=='A'&&c.href)?c:c.querySelector('a[href]');
- out.push({p:pv,t:cx,h:a?a.href:''});}
-return JSON.stringify(out);})()"""
+var NT=__NT__;
+var re=/(?:(?:₺|TL|TRY)\s?([0-9][0-9.,]*[0-9]))|(?:([0-9][0-9.,]*[0-9])\s?(?:TL|₺|TRY))/;
+function sig(e){var c=(typeof e.className=='string')?e.className.trim().split(/\s+/).slice(0,2).join('.'):'';return e.tagName+'.'+c;}
+var leaves=[];var all=document.body?document.body.getElementsByTagName('*'):[];
+for(var i=0;i<all.length&&leaves.length<400;i++){var e=all[i];var tg=e.tagName;if(tg=='SCRIPT'||tg=='STYLE'||tg=='OPTION'||tg=='NOSCRIPT')continue;
+ if(e.children.length>5)continue;var t=(e.innerText||'').trim();if(!t||t.length>30)continue;var m=t.match(re);if(!m)continue;
+ if(e.closest&&e.closest('s,del,strike'))continue;var st=getComputedStyle(e);
+ if(st.textDecorationLine&&st.textDecorationLine.indexOf('line-through')>=0)continue;
+ leaves.push({e:e,v:m[1]||m[2],fs:parseFloat(st.fontSize)||0});}
+var cards=[];var idx=new Map();
+leaves.forEach(function(l){var c=l.e;var found=null;
+ for(var k=0;k<16&&c&&c.parentElement&&c!==document.body;k++){var p=c.parentElement;var s=sig(c);var same=0;
+  for(var j=0;j<p.children.length&&same<1;j++){var q=p.children[j];if(q!==c&&sig(q)==s&&re.test(q.innerText||''))same++;}
+  var it=c.innerText||'';
+  if(same>=1&&it.length>=20&&(!NT||/\b\d{1,2}:\d{2}\b/.test(it))){found=c;break;}
+  c=p;}
+ if(!found||(found.innerText||'').length>1800)return;
+ var x=idx.get(found);if(!x){x={el:found,ps:[]};idx.set(found,x);cards.push(x);}x.ps.push(l);});
+var out=[];cards.forEach(function(x){
+ var best=x.ps.slice().sort(function(a,b){return (b.fs-a.fs)||(b.v.length-a.v.length);})[0];
+ var a=(x.el.tagName=='A'&&x.el.href)?x.el:x.el.querySelector('a[href]');
+ out.push({p:best.v,t:(x.el.innerText||'').substring(0,900),h:a?a.href:''});});
+return JSON.stringify(out.slice(0,80));})()"""
 }
 
 object Parse {
@@ -184,7 +195,8 @@ object Parse {
                 Mode.HOTEL -> lines.firstOrNull { l -> l.length in 4..70 && l.any { it.isLetter() } && !l.contains("₺") && !l.contains("TL") && l.count { it.isDigit() } < 4 } ?: src.name
                 else -> company ?: lines.firstOrNull { l -> l.length in 3..40 && l.count { it.isLetter() } > 3 && !TIME.containsMatchIn(l) && !l.contains("₺") && !l.contains("TL") } ?: src.name
             }
-            if (mode == Mode.HOTEL && q.femaleDorm && !Regex("female|kadın|women|bayan", RegexOption.IGNORE_CASE).containsMatchIn(text)) continue
+            val otherDay = if (mode != Mode.HOTEL && !dateOk(text, q.date)) (DATE_TR.find(text)?.value ?: DATE_NUM.find(text)?.value ?: "") else ""
+            if (mode == Mode.FLIGHT && otherDay.isNotEmpty()) continue
             val low = text.lowercase()
             val stopList = STOPALL.findAll(low).map { m -> if (m.groupValues[1].isNotEmpty()) m.groupValues[1].toInt() else 0 }.toList()
             val stops = if (mode != Mode.FLIGHT) -1 else stopList.firstOrNull() ?: -1
@@ -195,7 +207,8 @@ object Parse {
             val twoLegs = mode == Mode.FLIGHT && q.ret.isNotEmpty() && times.size >= 4
             val sub = when (mode) {
                 Mode.HOTEL -> lines.drop(1).filter { l -> !l.contains("₺") && !l.contains("TL") && l.length in 3..60 }.take(2).joinToString(" · ")
-                Mode.BUS -> lines.filter { l -> l.length in 3..50 && !TIME.containsMatchIn(l) && !l.contains("₺") && !l.contains("TL") && l != title }.take(2).joinToString(" · ")
+                Mode.BUS -> (if (otherDay.isNotEmpty()) "Günlük sefer · fiyat $otherDay tarihli · " else "") +
+                    lines.filter { l -> l.length in 3..50 && !TIME.containsMatchIn(l) && !l.contains("₺") && !l.contains("TL") && l != title && !DATE_TR.containsMatchIn(l) && !l.contains("Satın", true) }.take(2).joinToString(" · ")
                 else -> ""
             }
             val bag = when {
@@ -213,6 +226,23 @@ object Parse {
                 stops2 = stops2, bag = bag, raw = lines.take(14).joinToString("\n")))
         }
         return out.sortedBy { it.price }.take(25)
+    }
+
+    private val TRMONTHS = listOf("ocak", "şubat", "mart", "nisan", "mayıs", "haziran", "temmuz", "ağustos", "eylül", "ekim", "kasım", "aralık")
+    private val DATE_TR = Regex("(\\d{1,2})\\s+(Ocak|Şubat|Mart|Nisan|Mayıs|Haziran|Temmuz|Ağustos|Eylül|Ekim|Kasım|Aralık)", RegexOption.IGNORE_CASE)
+    private val DATE_NUM = Regex("\\b(\\d{2})[./](\\d{2})[./](\\d{4})\\b")
+
+    /** Card shows a date? It must be the searched one (SEO pages list other days). */
+    fun dateOk(text: String, date: String): Boolean {
+        val d = parseDate(date) ?: return true
+        val m = DATE_TR.find(text)
+        if (m != null) {
+            val mon = TRMONTHS.indexOf(m.groupValues[2].lowercase(java.util.Locale("tr"))) + 1
+            return m.groupValues[1].toInt() == d.dayOfMonth && mon == d.monthValue
+        }
+        val n = DATE_NUM.find(text)
+        if (n != null) return n.groupValues[1].toInt() == d.dayOfMonth && n.groupValues[2].toInt() == d.monthValue
+        return true
     }
 
     data class GfFlight(val price: Double, val airline: String, val stops: Int, val dep: LocalDateTime?, val arr: LocalDateTime?, val depAp: String, val arrAp: String, val dur: String, val lay: String)
@@ -380,8 +410,50 @@ object Api {
                 val p = x.optJSONObject("total_rate")?.optDouble("extracted_lowest") ?: x.optJSONObject("rate_per_night")?.optDouble("extracted_lowest") ?: return@mapNotNull null
                 if (p.isNaN()) return@mapNotNull null
                 Offer("serph", "Google Hotels (API)", p, 0.0, x.optString("name"), listOf(x.optString("type"), x.optDouble("overall_rating").takeIf { !it.isNaN() }?.let { "★$it" } ?: "").filter { it.isNotEmpty() }.joinToString(" · "),
-                    url = x.optString("link").ifEmpty { Sources.byId("ghotel")!!.url(q) })
+                    url = x.optString("link").ifEmpty { Sources.byId("ghotel")!!.url(q) },
+                    lat = x.optJSONObject("gps_coordinates")?.optDouble("latitude") ?: 0.0, lon = x.optJSONObject("gps_coordinates")?.optDouble("longitude") ?: 0.0)
             }
         }.getOrDefault(emptyList())
+    }
+}
+
+data class GeoHit(val name: String, val detail: String, val lat: Double, val lon: Double, val kind: String)
+
+/** OpenStreetMap Nominatim: ilçe/mahalle arama, haritadan seçilen noktanın adı, otel konumu. */
+object Geo {
+    private val cache = HashMap<String, GeoHit?>()
+    private var last = 0L
+    private suspend fun polite() { val w = 1100 - (System.currentTimeMillis() - last); if (w > 0) kotlinx.coroutines.delay(w); last = System.currentTimeMillis() }
+    private fun parse(o: JSONObject): GeoHit {
+        val a = o.optJSONObject("address")
+        val name = a?.let { it.optString("town").ifEmpty { it.optString("city_district").ifEmpty { it.optString("suburb").ifEmpty { it.optString("city").ifEmpty { it.optString("county").ifEmpty { it.optString("village") } } } } } }
+            ?.ifEmpty { null } ?: o.optString("name").ifEmpty { o.optString("display_name").substringBefore(',') }
+        val prov = a?.optString("province")?.ifEmpty { a?.optString("state") ?: "" } ?: ""
+        val city = a?.optString("city") ?: ""
+        val detail = listOf(if (city != name) city else "", prov, a?.optString("country") ?: "").filter { it.isNotEmpty() }.distinct().joinToString(", ")
+        return GeoHit(name, detail, o.optString("lat").toDoubleOrNull() ?: 0.0, o.optString("lon").toDoubleOrNull() ?: 0.0, o.optString("addresstype", o.optString("type")))
+    }
+
+    suspend fun search(q: String, trOnly: Boolean): List<GeoHit> {
+        if (q.trim().length < 2) return emptyList()
+        polite()
+        val u = "https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=8&accept-language=tr&q=" +
+            java.net.URLEncoder.encode(q.trim(), "UTF-8") + if (trOnly) "&countrycodes=tr" else ""
+        val b = Http.get(u) ?: return emptyList()
+        return runCatching { val a = JSONArray(b); (0 until a.length()).map { parse(a.getJSONObject(it)) }.distinctBy { it.name + it.detail } }.getOrDefault(emptyList())
+    }
+
+    suspend fun reverse(lat: Double, lon: Double, zoom: Int = 12): GeoHit? {
+        polite()
+        val b = Http.get("https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&accept-language=tr&zoom=$zoom&lat=$lat&lon=$lon") ?: return null
+        return runCatching { parse(JSONObject(b)).copy(lat = lat, lon = lon) }.getOrNull()
+    }
+
+    suspend fun locate(name: String, near: String): GeoHit? {
+        val k = "$name|$near"
+        if (cache.containsKey(k)) return cache[k]
+        val r = search("$name, $near", false).firstOrNull()
+        cache[k] = r
+        return r
     }
 }

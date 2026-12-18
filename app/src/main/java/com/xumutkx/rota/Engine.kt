@@ -258,7 +258,6 @@ object Suggest {
 
     suspend fun build(ctx: Context, q: Query): List<Tip> = coroutineScope {
         val out = ArrayList<Tip>()
-        Sources.smart(q).notes.forEach { out.add(Tip(3, it, 0.0, null)) }
         val d0 = parseDate(q.date) ?: return@coroutineScope out
         val today = LocalDate.now()
         if (q.mode == Mode.FLIGHT) {
@@ -291,16 +290,6 @@ object Suggest {
             }
             altPrices.awaitAll().filterNotNull().filter { base == null || it.price < base * 0.92 }.sortedBy { it.price }.take(3).forEach { out.add(it) }
         }
-        if (q.mode == Mode.BUS) {
-            Places.nearby(q.from, Mode.BUS, 170.0).take(3).forEach { (p, km) ->
-                out.add(Tip(2, "${p.city}'dan kalk · $km km", 0.0, q.copy(from = p.code, fromName = p.city)))
-            }
-            Places.nearby(q.to, Mode.BUS, 170.0).take(3).forEach { (p, km) ->
-                out.add(Tip(2, "${p.city}'ya git · $km km", 0.0, q.copy(to = p.code, toName = p.city)))
-            }
-            if (d0.dayOfWeek.value >= 5) out.add(Tip(0, "Hafta içi seferler genelde daha ucuz", 0.0, q.copy(date = d0.plusDays((8 - d0.dayOfWeek.value).toLong()).toString())))
-        }
-        if (q.mode == Mode.HOTEL && !q.hostel) out.add(Tip(3, "Hostel yatakhaneleri çok daha ucuz olabilir", 0.0, q.copy(hostel = true)))
         out
     }
 }

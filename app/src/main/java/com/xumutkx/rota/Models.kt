@@ -66,7 +66,8 @@ data class Offer(
     val cached: Boolean = false,
     val fa: String = "", val ta: String = "",
     val dep2: String = "", val arr2: String = "", val dur2: String = "", val stops2: Int = -1,
-    val bag: String = "", val raw: String = ""
+    val bag: String = "", val raw: String = "",
+    val lat: Double = 0.0, val lon: Double = 0.0
 ) {
     val total get() = price + fee
 }

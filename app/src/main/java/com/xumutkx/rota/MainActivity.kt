@@ -49,6 +49,7 @@ sealed class Screen {
     data object Accounts : Screen()
     data object SettingsS : Screen()
     data object SourcesS : Screen()
+    data object All : Screen()
 }
 
 object Nav {
@@ -143,6 +144,7 @@ fun Root() {
                 Screen.Accounts -> AccountsScreen()
                 Screen.SettingsS -> SettingsScreen()
                 Screen.SourcesS -> SourcesScreen()
+                Screen.All -> AllScreen()
             }
         }
     }

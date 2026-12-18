@@ -39,6 +39,27 @@ class ResultState {
     var done by mutableStateOf(false)
     val tips = mutableStateListOf<Tip>()
     var started = false
+    var extras = false
+}
+
+object AppScope { val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main) }
+
+/** Starts (once) the multi-source search for [q] in an app-wide scope so it survives navigation. */
+fun runSearch(ctx: android.content.Context, q: Query): ResultState {
+    val st = ResultCache.map.getOrPut(q.key()) { ResultState() }
+    if (st.started) return st
+    st.started = true
+    AppScope.scope.launch {
+        Engine.search(ctx.applicationContext, q,
+            onOffers = { list ->
+                list.forEach { o -> val k = okey(o); if (st.offers.none { okey(it) == k }) st.offers.add(o) }
+                list.minOfOrNull { it.price }?.let { Store.record(q.mode, q.from, q.to, q.date, it) }
+            },
+            onState = { id, s -> st.states[id] = s })
+        st.done = true
+        Store.save()
+    }
+    return st
 }
 
 fun okey(o: Offer) = "${o.src}|${o.price}|${o.dep}|${o.arr}|${o.title}|${o.sub}"
@@ -58,6 +79,7 @@ fun ResultsScreen(q: Query) {
     var alarm by remember { mutableStateOf(false) }
     var verifying by remember { mutableStateOf<Combo?>(null) }
     var detail by remember { mutableStateOf<Offer?>(null) }
+    var mapView by remember { mutableStateOf(false) }
     val addOffers: (List<Offer>) -> Unit = { list ->
         list.forEach { o -> val k = okey(o); if (st.offers.none { okey(it) == k }) st.offers.add(o) }
         list.minOfOrNull { it.price }?.let { Store.record(q.mode, q.from, q.to, q.date, it) }
@@ -73,15 +95,9 @@ fun ResultsScreen(q: Query) {
     }
 
     LaunchedEffect(q.key()) {
-        if (st.started) return@LaunchedEffect
-        st.started = true
-        launch {
-            Engine.search(ctx, q,
-                onOffers = addOffers,
-                onState = { id, s -> st.states[id] = s })
-            st.done = true
-            Store.save()
-        }
+        runSearch(ctx, q)
+        if (st.extras) return@LaunchedEffect
+        st.extras = true
         launch { val t = runCatching { Suggest.build(ctx, q) }.getOrDefault(emptyList()); st.tips.addAll(t) }
         if (q.mode == Mode.FLIGHT && q.smart && q.maxStops > 0 && q.ret.isEmpty()) launch {
             st.smartRunning = true
@@ -106,6 +122,7 @@ fun ResultsScreen(q: Query) {
         topBar = {
             Column {
                 TopTitle(if (q.mode == Mode.HOTEL) q.toName else "${q.fromName} → ${q.toName}") {
+                    if (q.mode == Mode.HOTEL) IconButton(onClick = { mapView = !mapView }) { Icon(if (mapView) Icons.Filled.ViewList else Icons.Filled.Map, "Harita") }
                     val fav = Store.isFav(q)
                     IconButton(onClick = { Store.toggleFav(q) }) { Icon(if (fav) Icons.Filled.Star else Icons.Outlined.StarOutline, "Rotayı kaydet") }
                     IconButton(onClick = { alarm = true }) { Icon(Icons.Outlined.NotificationAdd, "Fiyat alarmı") }
@@ -130,6 +147,7 @@ fun ResultsScreen(q: Query) {
             }
         }
     ) { pad ->
+        if (mapView && q.mode == Mode.HOTEL) { HotelMap(st.offers.toList(), q, Modifier.padding(pad).fillMaxSize()) { detail = it }; return@Scaffold }
         LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item(key = "best") {
                 AnimatedContent(best, label = "best", contentKey = { it?.total?.toInt() }) { b ->
@@ -297,9 +315,11 @@ fun LegLine(dep: String, arr: String, fa: String, ta: String, dur: String, stops
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(dep, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         if (fa.isNotEmpty()) Text(" $fa", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Icon(Icons.Filled.ArrowRightAlt, null, Modifier.padding(horizontal = 4.dp).size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(arr.ifEmpty { "?" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        if (ta.isNotEmpty()) Text(" $ta", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (arr.isNotEmpty()) {
+            Icon(Icons.Filled.ArrowRightAlt, null, Modifier.padding(horizontal = 4.dp).size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(arr, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            if (ta.isNotEmpty()) Text(" $ta", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else Text("  kalkış", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(8.dp))
         Text(listOfNotNull(dur.ifEmpty { null }, when (stops) { 0 -> "direkt"; -1 -> null; else -> "$stops aktarma" }).joinToString(" · "),
             style = MaterialTheme.typography.bodySmall, color = if (stops == 0) GOOD else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)

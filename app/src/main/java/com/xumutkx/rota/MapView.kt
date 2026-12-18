@@ -1,0 +1,248 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package com.xumutkx.rota
+
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.math.PI
+import kotlin.math.atan
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.ln
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.tan
+
+/** Small dependency-free slippy map (CARTO dark tiles, © OpenStreetMap). */
+object Tiles {
+    private val mem = LruCache<String, ImageBitmap>(120)
+    val loaded = mutableStateMapOf<String, Boolean>()
+    private val sem = Semaphore(6)
+    private val busy = HashSet<String>()
+    fun get(k: String): ImageBitmap? = mem.get(k)
+
+    suspend fun load(z: Int, x: Int, y: Int) {
+        val k = "$z/$x/$y"
+        if (mem.get(k) != null || !synchronized(busy) { busy.add(k) }) return
+        try {
+            sem.withPermit {
+                val bmp = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val c = URL("https://${"abcd"[(x + y) % 4]}.basemaps.cartocdn.com/dark_all/$z/$x/$y@2x.png").openConnection() as HttpURLConnection
+                        c.setRequestProperty("User-Agent", "RotaBul/1.0 (Android)"); c.connectTimeout = 10000; c.readTimeout = 10000
+                        c.inputStream.use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
+                    }.getOrNull()
+                }
+                if (bmp != null) { mem.put(k, bmp); loaded[k] = true }
+            }
+        } finally { synchronized(busy) { busy.remove(k) } }
+    }
+}
+
+private const val TS = 256.0
+fun lonToX(lon: Double, z: Double) = (lon + 180.0) / 360.0 * TS * 2.0.pow(z)
+fun latToY(lat: Double, z: Double): Double { val r = Math.toRadians(lat); return (1 - ln(tan(r) + 1 / Math.cos(r)) / PI) / 2 * TS * 2.0.pow(z) }
+fun xToLon(x: Double, z: Double) = x / (TS * 2.0.pow(z)) * 360.0 - 180.0
+fun yToLat(y: Double, z: Double): Double { val n = PI - 2 * PI * y / (TS * 2.0.pow(z)); return Math.toDegrees(atan(0.5 * (exp(n) - exp(-n)))) }
+
+class MapState(lat: Double, lon: Double, zoom: Double) {
+    var lat by mutableDoubleStateOf(lat)
+    var lon by mutableDoubleStateOf(lon)
+    var zoom by mutableDoubleStateOf(zoom)
+    var size by mutableStateOf(IntSize.Zero)
+    fun toScreen(la: Double, lo: Double): Offset {
+        val cx = lonToX(lon, zoom); val cy = latToY(lat, zoom)
+        return Offset((lonToX(lo, zoom) - cx + size.width / 2).toFloat(), (latToY(la, zoom) - cy + size.height / 2).toFloat())
+    }
+    fun toGeo(p: Offset): Pair<Double, Double> {
+        val x = lonToX(lon, zoom) + p.x - size.width / 2; val y = latToY(lat, zoom) + p.y - size.height / 2
+        return yToLat(y, zoom) to xToLon(x, zoom)
+    }
+    fun fit(points: List<Pair<Double, Double>>) {
+        if (points.isEmpty() || size.width == 0) return
+        val la = points.map { it.first }; val lo = points.map { it.second }
+        lat = (la.min() + la.max()) / 2; lon = (lo.min() + lo.max()) / 2
+        var z = 15.0
+        while (z > 3) {
+            val w = lonToX(lo.max(), z) - lonToX(lo.min(), z); val h = latToY(la.min(), z) - latToY(la.max(), z)
+            if (w < size.width * 0.8 && h < size.height * 0.7) break
+            z -= 0.5
+        }
+        zoom = z
+    }
+}
+
+data class Pin(val lat: Double, val lon: Double, val label: String, val id: String, val hot: Boolean = false)
+
+@Composable
+fun MapView(st: MapState, pins: List<Pin>, modifier: Modifier = Modifier, onTap: ((Double, Double) -> Unit)? = null, onPin: ((Pin) -> Unit)? = null) {
+    val scope = rememberCoroutineScope()
+    val lvl = floor(st.zoom).toInt().coerceIn(2, 19)
+    val scale = 2.0.pow(st.zoom - lvl)
+    Box(modifier.clip(RoundedCornerShape(0.dp)).background(Color(0xFF0B0B0B)).onSizeChanged { st.size = it }
+        .pointerInput(Unit) {
+            detectTransformGestures { centroid, pan, zoomCh, _ ->
+                val before = st.toGeo(centroid)
+                st.zoom = (st.zoom + ln(zoomCh.toDouble()) / ln(2.0)).coerceIn(3.0, 18.5)
+                val cx = lonToX(st.lon, st.zoom) - pan.x; val cy = latToY(st.lat, st.zoom) - pan.y
+                st.lon = xToLon(cx, st.zoom); st.lat = yToLat(cy, st.zoom)
+                if (zoomCh != 1f) {
+                    val after = st.toGeo(centroid)
+                    st.lat += before.first - after.first; st.lon += before.second - after.second
+                }
+            }
+        }
+        .pointerInput(onTap) { detectTapGestures { p -> onTap?.let { val (a, b) = st.toGeo(p); it(a, b) } } }
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            if (Tiles.loaded.size < 0 || st.size.width == 0) return@Canvas
+            val cx = lonToX(st.lon, lvl.toDouble()); val cy = latToY(st.lat, lvl.toDouble())
+            val tpx = TS * scale
+            val x0 = cx - size.width / 2 / scale; val y0 = cy - size.height / 2 / scale
+            val n = 1 shl lvl
+            val tx0 = floor(x0 / TS).toInt(); val ty0 = floor(y0 / TS).toInt()
+            val tx1 = floor((x0 + size.width / scale) / TS).toInt(); val ty1 = floor((y0 + size.height / scale) / TS).toInt()
+            for (tx in tx0..tx1) for (ty in ty0..ty1) {
+                if (ty < 0 || ty >= n) continue
+                val wx = ((tx % n) + n) % n
+                val bmp = Tiles.get("$lvl/$wx/$ty")
+                val left = ((tx * TS - x0) * scale).toFloat(); val top = ((ty * TS - y0) * scale).toFloat()
+                if (bmp != null) {
+                    drawImage(bmp, srcOffset = IntOffset.Zero, srcSize = IntSize(bmp.width, bmp.height),
+                        dstOffset = IntOffset(left.roundToInt(), top.roundToInt()), dstSize = IntSize(tpx.roundToInt() + 1, tpx.roundToInt() + 1))
+                } else scope.launch { Tiles.load(lvl, wx, ty) }
+            }
+        }
+        pins.forEach { p ->
+            val o = st.toScreen(p.lat, p.lon)
+            if (o.x < -100 || o.y < -60 || o.x > st.size.width + 100 || o.y > st.size.height + 60) return@forEach
+            Box(Modifier.offset { IntOffset(o.x.roundToInt(), o.y.roundToInt()) }) {
+                Text(p.label, color = if (p.hot) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    modifier = Modifier.offset((-24).dp, (-30).dp).clip(RoundedCornerShape(12.dp))
+                        .background(if (p.hot) GOOD else Color(0xFF1E1E1E)).border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(12.dp))
+                        .clickable(enabled = onPin != null) { onPin?.invoke(p) }.padding(horizontal = 8.dp, vertical = 4.dp))
+                Box(Modifier.offset((-4).dp, (-4).dp).size(8.dp).clip(CircleShape).background(if (p.hot) GOOD else Color.White))
+            }
+        }
+        Text("© OpenStreetMap © CARTO", color = Color(0x88FFFFFF), fontSize = 9.sp, modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp))
+        Column(Modifier.align(Alignment.CenterEnd).padding(10.dp)) {
+            SmallFloatingActionButton({ st.zoom = (st.zoom + 1).coerceAtMost(18.5) }, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { Icon(Icons.Filled.Add, null) }
+            Spacer(Modifier.height(8.dp))
+            SmallFloatingActionButton({ st.zoom = (st.zoom - 1).coerceAtLeast(3.0) }, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { Icon(Icons.Filled.Remove, null) }
+        }
+    }
+}
+
+/** Haritadan konum seçme. */
+@Composable
+fun MapPickDialog(mode: Mode, onDismiss: () -> Unit, onPick: (code: String, name: String) -> Unit) {
+    val st = remember { MapState(39.0, 35.0, 5.0) }
+    val scope = rememberCoroutineScope()
+    var pin by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var hit by remember { mutableStateOf<GeoHit?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Scaffold(containerColor = Color.Black, topBar = { TopAppBarSimple("Haritadan seç", onDismiss) }) { pad ->
+            Box(Modifier.padding(pad).fillMaxSize()) {
+                MapView(st, listOfNotNull(pin?.let { Pin(it.first, it.second, hit?.name ?: "…", "sel", true) }), Modifier.fillMaxSize(), onTap = { a, b ->
+                    pin = a to b; hit = null; loading = true
+                    scope.launch { hit = Geo.reverse(a, b, if (mode == Mode.HOTEL) 14 else 10); loading = false }
+                })
+                Card2(Modifier.align(Alignment.BottomCenter).padding(16.dp)) {
+                    if (pin == null) Text("Haritada bir yere dokun", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else {
+                        val p = pin!!
+                        val near: Place? = when (mode) {
+                            Mode.FLIGHT -> Places.all.minByOrNull { Places.km(it, Place("", "", "", "", p.first, p.second)) }
+                            Mode.BUS -> Places.busData.minByOrNull { Places.km(it, Place("", "", "", "", p.first, p.second)) }
+                            Mode.HOTEL -> null
+                        }
+                        Text(if (loading) "Yer adı alınıyor…" else hit?.name ?: "Bilinmeyen yer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        hit?.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        if (near != null) Text(if (mode == Mode.FLIGHT) "En yakın havalimanı: ${near.city} ${near.code}" else "En yakın terminal şehri: ${near.city}",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(10.dp))
+                        Button(onClick = {
+                            when (mode) {
+                                Mode.FLIGHT -> near?.let { onPick(it.code, it.city) }
+                                Mode.BUS -> near?.let { n -> onPick(n.code, n.city) }
+                                Mode.HOTEL -> { val n = hit?.name ?: "${"%.4f".format(p.first)},${"%.4f".format(p.second)}"; onPick(Places.slug(n), listOf(n, hit?.detail?.substringBefore(',') ?: "").filter { it.isNotEmpty() }.distinct().joinToString(", ")) }
+                            }
+                        }, enabled = !loading, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Filled.Check, null); Spacer(Modifier.width(8.dp)); Text("Bunu seç") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TopAppBarSimple(title: String, onClose: () -> Unit) {
+    CenterAlignedTopAppBar(title = { Text(title) }, navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.Filled.Close, null) } },
+        colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Color.Black))
+}
+
+/** Otel sonuçları harita görünümü: fiyat etiketli pinler. */
+@Composable
+fun HotelMap(offers: List<Offer>, q: Query, modifier: Modifier, onOpen: (Offer) -> Unit) {
+    val st = remember { MapState(41.0, 29.0, 11.0) }
+    val located = remember(q.key()) { mutableStateMapOf<String, Pair<Double, Double>>() }
+    var center by remember { mutableStateOf<GeoHit?>(null) }
+    val list = offers.sortedBy { it.total }.distinctBy { it.title }.take(20)
+    LaunchedEffect(q.key()) {
+        center = Geo.search(q.toName, false).firstOrNull()
+        center?.let { st.lat = it.lat; st.lon = it.lon; st.zoom = 12.0 }
+    }
+    LaunchedEffect(q.key(), list.size) {
+        for (o in list) {
+            if (located.containsKey(o.title)) continue
+            if (o.lat != 0.0) { located[o.title] = o.lat to o.lon; continue }
+            val g = Geo.locate(o.title, q.toName)
+            if (g != null && (center == null || Math.abs(g.lat - center!!.lat) < 1.0)) located[o.title] = g.lat to g.lon
+        }
+    }
+    val cheapest = list.firstOrNull()?.total
+    val pins = list.mapNotNull { o -> located[o.title]?.let { Pin(it.first, it.second, money(o.total), o.title, o.total == cheapest) } }
+    Box(modifier) {
+        MapView(st, pins, Modifier.fillMaxSize(), onPin = { p -> list.firstOrNull { it.title == p.id }?.let(onOpen) })
+        Text("${pins.size}/${list.size} otel haritada", style = MaterialTheme.typography.labelSmall, color = Color.White,
+            modifier = Modifier.align(Alignment.TopCenter).padding(8.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xCC000000)).padding(horizontal = 10.dp, vertical = 4.dp))
+    }
+}
