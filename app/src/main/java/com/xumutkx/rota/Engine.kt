@@ -35,6 +35,12 @@ object Engine {
         list.forEach { onState(it.id, SrcState(0)) }
         if (q.mode == Mode.FLIGHT) {
             launch {
+                onState("gf-http", SrcState(1))
+                val g = runCatching { GFlights.fetch(q) }.getOrDefault(emptyList())
+                val offers = Parse.gfOffers(g, q).map { it.copy(src = "gf-http", url = GFlights.url(q)) }
+                onOffers(offers); onState("gf-http", SrcState(if (offers.isEmpty()) 3 else 2, offers.size, offers.minOfOrNull { it.price } ?: 0.0))
+            }
+            launch {
                 onState("pgs-api", SrcState(1))
                 val m = runCatching { Api.pegasusMonth(ctx, q.from, q.to, q.date) }.getOrDefault(emptyList())
                 m.forEach { Store.record(Mode.FLIGHT, q.from, q.to, it.date, it.price) }
@@ -96,6 +102,7 @@ object Engine {
         fun take(v: Double?) { if (v != null && v > 0 && (best == null || v < best!!)) best = v }
         if (q.mode == Mode.FLIGHT) {
             take(Api.serp(q).minOfOrNull { it.price })
+            take(runCatching { GFlights.fetch(q) }.getOrDefault(emptyList()).filter { it.stops <= q.maxStops }.minOfOrNull { it.price })
             take(Api.tp(q.from, q.to, q.date).filter { it.transfers <= q.maxStops }.minOfOrNull { it.price })
             val gf = runCatching { scrapeSource(ctx, Sources.byId("gf")!!, q) }.getOrDefault(emptyList())
             take(gf.minOfOrNull { it.price })

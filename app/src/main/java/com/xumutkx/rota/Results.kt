@@ -154,8 +154,8 @@ fun ResultsScreen(q: Query) {
                     Card2 {
                         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("EN UCUZ", style = MaterialTheme.typography.labelMedium, letterSpacing = 1.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(if (b == null) (if (loading > 0) "Aranıyor…" else "Sonuç yok") else money(b.total),
-                                style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                            if (b == null && loading > 0) SearchingAnim(q.mode, total - loading, total)
+                            else Text(if (b == null) "Sonuç yok" else money(b.total), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
                             if (b != null) Text("${b.srcName} · ${b.title}", color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (b != null && b.fee > 0) Text("bilet ${money(b.price)} + ücret ${money(b.fee)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (b != null && b.cached) Text("önbellek fiyatı — sitede doğrula", style = MaterialTheme.typography.bodySmall, color = BAD)
@@ -199,6 +199,7 @@ fun ResultsScreen(q: Query) {
                     Text("${shown.size} sonuç", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
                 }
             }
+            if (shown.isEmpty() && !st.done) items(4, key = { "sk$it" }) { SkeletonCard() }
             if (shown.isEmpty() && st.done) item { Empty(Icons.Outlined.SearchOff, "Kaynaklardan sonuç okunamadı.\nKaynak çipine dokunup tekrar dene.") }
             if (sort == 1 || sort == 3) {
                 shown.groupBy { hourOf(it) }.forEach { (h, list) ->
@@ -224,7 +225,7 @@ fun SourceRow(st: ResultState, sel: String?, onRetry: (String) -> Unit, onSel: (
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(ids, key = { it }) { id ->
             val s = st.states[id] ?: SrcState()
-            val name = Sources.byId(id)?.name ?: when (id) { "avs-cal" -> "Aviasales önbellek"; "pgs-api" -> "Pegasus takvim"; "tp" -> "Travelpayouts"; "serp" -> "Google API"; "serph" -> "Google Hotels API"; else -> id }
+            val name = Sources.byId(id)?.name ?: when (id) { "avs-cal" -> "Aviasales önbellek"; "pgs-api" -> "Pegasus takvim"; "gf-http" -> "Google Flights direkt"; "tp" -> "Travelpayouts"; "serp" -> "Google API"; "serph" -> "Google Hotels API"; else -> id }
             FilterChip(
                 selected = sel == id,
                 onClick = { if (s.state == 3) onRetry(id) else onSel(id) },
@@ -558,6 +559,47 @@ fun HourStrip(offers: List<Offer>, sel: Int, onSel: (Int) -> Unit) {
                     Text(String.format("%02d", h), style = MaterialTheme.typography.labelSmall)
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun SearchingAnim(mode: Mode, done: Int, total: Int) {
+    val t = rememberInfiniteTransition(label = "s")
+    val x by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Restart), label = "x")
+    val a by t.animateFloat(0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "a")
+    val c = MaterialTheme.colorScheme.onSurface
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        BoxWithConstraints(Modifier.fillMaxWidth().height(56.dp)) {
+            val w = maxWidth
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val y = size.height / 2
+                var px = 0f
+                while (px < size.width) { drawLine(c.copy(alpha = 0.25f), androidx.compose.ui.geometry.Offset(px, y), androidx.compose.ui.geometry.Offset(px + 14f, y), strokeWidth = 4f); px += 28f }
+                drawCircle(c.copy(alpha = a), 7f, androidx.compose.ui.geometry.Offset(10f, y))
+                drawCircle(c.copy(alpha = a), 7f, androidx.compose.ui.geometry.Offset(size.width - 10f, y))
+            }
+            Icon(modeIcon(mode), null, Modifier.offset(x = (w - 32.dp) * x, y = 12.dp).size(32.dp).rotate(if (mode == Mode.FLIGHT) 90f else 0f))
+        }
+        Text("Aranıyor · $done/$total kaynak", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+fun SkeletonCard() {
+    val t = rememberInfiniteTransition(label = "sk")
+    val a by t.animateFloat(0.04f, 0.12f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "a")
+    val c = MaterialTheme.colorScheme.onSurface.copy(alpha = a)
+    Card2 {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(42.dp).clip(CircleShape).background(c))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Box(Modifier.fillMaxWidth(0.6f).height(14.dp).clip(RoundedCornerShape(7.dp)).background(c))
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.fillMaxWidth(0.4f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(c))
+            }
+            Box(Modifier.width(70.dp).height(22.dp).clip(RoundedCornerShape(8.dp)).background(c))
         }
     }
 }

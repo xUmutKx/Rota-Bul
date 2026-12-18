@@ -23,12 +23,13 @@ import java.util.Locale
 import kotlin.coroutines.resume
 
 object Http {
-    suspend fun get(url: String, timeout: Int = 12000): String? = withContext(Dispatchers.IO) {
+    suspend fun get(url: String, timeout: Int = 12000, headers: Map<String, String> = emptyMap()): String? = withContext(Dispatchers.IO) {
         runCatching {
             val c = URL(url).openConnection() as HttpURLConnection
             c.connectTimeout = timeout; c.readTimeout = timeout
             c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126 Mobile Safari/537.36")
             c.setRequestProperty("Accept", "application/json,text/html,*/*")
+            headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
             try {
                 if (c.responseCode in 200..299) c.inputStream.bufferedReader().readText() else null
             } finally { c.disconnect() }
@@ -327,6 +328,10 @@ object Api {
                     }
                 }
             } catch (e: Exception) { }
+            if (list.isEmpty() && date.length >= 10 && date.substring(8, 10) == "01") {
+                val alt = pegasusMonth(null, op, dp, date.substring(0, 8) + "15")
+                list.addAll(alt)
+            }
             if (list.isNotEmpty()) pgsCache[key] = list
             out.addAll(list)
         }
@@ -455,5 +460,42 @@ object Geo {
         val r = search("$name, $near", false).firstOrNull()
         cache[k] = r
         return r
+    }
+}
+
+/** Google Flights doğrudan: tfs (protobuf) URL'i + sunucu HTML'indeki aria-label'lar. WebView gerekmez. */
+object GFlights {
+    private fun varint(o: java.io.ByteArrayOutputStream, v0: Int) { var v = v0; while (v >= 0x80) { o.write((v and 0x7F) or 0x80); v = v ushr 7 }; o.write(v) }
+    private fun tag(o: java.io.ByteArrayOutputStream, f: Int, w: Int) = varint(o, (f shl 3) or w)
+    private fun bytes(o: java.io.ByteArrayOutputStream, f: Int, b: ByteArray) { tag(o, f, 2); varint(o, b.size); o.write(b) }
+    private fun str(o: java.io.ByteArrayOutputStream, f: Int, s: String) = bytes(o, f, s.toByteArray())
+    private fun num(o: java.io.ByteArrayOutputStream, f: Int, v: Int) { tag(o, f, 0); varint(o, v) }
+    private fun airport(code: String) = java.io.ByteArrayOutputStream().also { str(it, 2, code) }.toByteArray()
+    private fun leg(date: String, from: String, to: String) = java.io.ByteArrayOutputStream().also {
+        str(it, 2, date); bytes(it, 13, airport(from)); bytes(it, 14, airport(to))
+    }.toByteArray()
+
+    fun tfs(q: Query): String {
+        val o = java.io.ByteArrayOutputStream()
+        bytes(o, 3, leg(q.date, q.from, q.to))
+        if (q.ret.isNotEmpty()) bytes(o, 3, leg(q.ret, q.to, q.from))
+        bytes(o, 8, ByteArray(q.adults.coerceIn(1, 9)) { 1 })
+        num(o, 9, 1)
+        num(o, 19, if (q.ret.isEmpty()) 2 else 1)
+        return android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
+    }
+
+    fun url(q: Query) = "https://www.google.com/travel/flights/search?tfs=${tfs(q)}&hl=en&curr=TRY&gl=TR"
+
+    private fun unescape(s: String) = s.replace("&#39;", "'").replace("&quot;", "\"").replace("&amp;", "&").replace("&nbsp;", " ").replace("&#x27;", "'")
+
+    suspend fun fetch(q: Query): List<Parse.GfFlight> {
+        val html = Http.get(url(q), 20000, mapOf(
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+            "Accept-Language" to "en-US,en;q=0.9", "Cookie" to "CONSENT=YES+cb; SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg"
+        )) ?: return emptyList()
+        val arr = org.json.JSONArray()
+        Regex("aria-label=\"([^\"]*Turkish lira[^\"]*)\"").findAll(html).map { unescape(it.groupValues[1]) }.filter { it.contains("Leaves") }.distinct().forEach { arr.put(it) }
+        return Parse.gf(arr.toString(), parseDate(q.date)?.year ?: LocalDate.now().year)
     }
 }

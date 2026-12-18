@@ -78,7 +78,7 @@ fun startSearch(q: Query) { Store.addRecent(q); Nav.go(Screen.Results(q)) }
 fun SearchScreen(mode: Mode) {
     val f = Forms.of(mode)
     var picker by remember { mutableIntStateOf(0) } // 1 from, 2 to
-    var cal by remember { mutableStateOf(false) }
+    var cal by remember { mutableIntStateOf(-1) }
     val recents = Store.recents.filter { it.mode == mode }
     val favs = Store.favs.filter { it.mode == mode }
 
@@ -109,14 +109,14 @@ fun SearchScreen(mode: Mode) {
                 }
             }
         }
-        SearchCard(f, onPick = { picker = it }, onCal = { cal = true })
+        SearchCard(f, onPick = { picker = it }, onCal = { cal = it })
         Spacer(Modifier.height(12.dp))
     }
     if (picker != 0) PlacePicker(mode, picker == 1 && mode != Mode.HOTEL, onDismiss = { picker = 0 }) { code, name ->
         if (picker == 1 && mode != Mode.HOTEL) { f.from = code; f.fromName = name } else { f.to = code; f.toName = name }
         picker = 0
     }
-    if (cal) CalendarSheet(f) { cal = false }
+    if (cal >= 0) CalendarSheet(f, cal) { cal = -1 }
 }
 
 @Composable
@@ -131,7 +131,7 @@ fun LineToggle(icon: ImageVector, title: String, checked: Boolean, onChange: (Bo
 }
 
 @Composable
-fun SearchCard(f: Form, onPick: (Int) -> Unit, onCal: () -> Unit) {
+fun SearchCard(f: Form, onPick: (Int) -> Unit, onCal: (Int) -> Unit) {
     var spin by remember { mutableFloatStateOf(0f) }
     val rot by animateFloatAsState(spin, tween(380, easing = FastOutSlowInEasing), label = "swap")
     Card2(Modifier.animateContentSize()) {
@@ -160,9 +160,9 @@ fun SearchCard(f: Form, onPick: (Int) -> Unit, onCal: () -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DateBox(Modifier.weight(1f), if (f.mode == Mode.HOTEL) "Giriş" else "Gidiş", f.date, onCal)
+            DateBox(Modifier.weight(1f), if (f.mode == Mode.HOTEL) "Giriş" else "Gidiş", f.date) { onCal(0) }
             AnimatedVisibility(f.round, Modifier.weight(1f), enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
-                DateBox(Modifier, if (f.mode == Mode.HOTEL) "Çıkış" else "Dönüş", f.ret, onCal)
+                DateBox(Modifier, if (f.mode == Mode.HOTEL) "Çıkış" else "Dönüş", f.ret) { onCal(1) }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -307,10 +307,13 @@ object CalCache {
 }
 
 @Composable
-fun CalendarSheet(f: Form, onDismiss: () -> Unit) {
+fun CalendarSheet(f: Form, startPhase: Int = 0, onDismiss: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val range = f.round
-    var phase by remember { mutableIntStateOf(0) }
+    var phase by remember { mutableIntStateOf(if (f.round) startPhase else 0) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState(
+        initialFirstVisibleItemIndex = (parseDate(if (startPhase == 1 && f.round) f.ret else f.date)?.let { d ->
+            java.time.temporal.ChronoUnit.MONTHS.between(YearMonth.from(LocalDate.now()), YearMonth.from(d)).toInt() } ?: 0).coerceIn(0, 11))
     val today = LocalDate.now()
     val months = remember { (0 until 12).map { YearMonth.from(today).plusMonths(it.toLong()) } }
     val (rf, rt) = if (phase == 1 && f.mode != Mode.HOTEL) f.to to f.from else f.from to f.to
@@ -330,7 +333,11 @@ fun CalendarSheet(f: Form, onDismiss: () -> Unit) {
                     Text(it, Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(12.dp)) {
+            if (range) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(phase == 0, { phase = 0 }, { Text((if (f.mode == Mode.HOTEL) "Giriş: " else "Gidiş: ") + short(f.date)) }, Modifier.weight(1f))
+                FilterChip(phase == 1, { phase = 1 }, { Text((if (f.mode == Mode.HOTEL) "Çıkış: " else "Dönüş: ") + short(f.ret)) }, Modifier.weight(1f))
+            }
+            LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(12.dp)) {
                 items(months, key = { it.toString() }) { ym ->
                     LaunchedEffect(route, ym) {
                         if (f.mode == Mode.FLIGHT && rf.isNotEmpty() && rt.isNotEmpty()) {
@@ -356,9 +363,11 @@ fun CalendarSheet(f: Form, onDismiss: () -> Unit) {
                     }
                     Month(ym, today, f, phase, route) { picked ->
                         if (!range) { f.date = picked.toString(); onDismiss() }
-                        else if (phase == 0) { f.date = picked.toString(); if (f.ret <= f.date) f.ret = picked.plusDays(if (f.mode == Mode.HOTEL) 1 else 3).toString(); phase = 1 }
-                        else if (picked.isAfter(parseDate(f.date)) || (f.mode != Mode.HOTEL && picked == parseDate(f.date))) { f.ret = picked.toString(); onDismiss() }
-                        else { f.date = picked.toString(); phase = 1 }
+                        else if (phase == 0) {
+                            f.date = picked.toString()
+                            if (f.ret < f.date || (f.mode == Mode.HOTEL && f.ret == f.date)) f.ret = picked.plusDays(if (f.mode == Mode.HOTEL) 1 else 3).toString()
+                            phase = 1
+                        } else { f.ret = picked.toString(); onDismiss() }
                     }
                 }
             }
@@ -392,7 +401,8 @@ fun Month(ym: YearMonth, today: LocalDate, f: Form, phase: Int, route: String, o
                     val d = week.getOrNull(i)
                     Box(Modifier.weight(1f).height(58.dp).padding(2.dp), contentAlignment = Alignment.Center) {
                         if (d != null) {
-                            val past = d.isBefore(today)
+                            val minDay = if (phase == 1 && f.round) parseDate(f.date)?.let { if (f.mode == Mode.HOTEL) it.plusDays(1) else it } ?: today else today
+                            val past = d.isBefore(minDay)
                             val sel = d == start || d == end
                             val inRange = start != null && end != null && d.isAfter(start) && d.isBefore(end)
                             val p = if (past) null else priceOf(d)
@@ -409,7 +419,7 @@ fun Month(ym: YearMonth, today: LocalDate, f: Form, phase: Int, route: String, o
                                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
                             ) {
                                 Text("${d.dayOfMonth}", fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                    color = when { sel -> MaterialTheme.colorScheme.onPrimary; past -> MaterialTheme.colorScheme.outline; else -> MaterialTheme.colorScheme.onSurface })
+                                    color = when { sel -> MaterialTheme.colorScheme.onPrimary; past -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f); else -> MaterialTheme.colorScheme.onSurface })
                                 if (p != null) Text(compact(p) + if (CalCache.campaign["$route|$d"] == true) "•" else "", fontSize = 10.sp, maxLines = 1,
                                     color = if (sel) MaterialTheme.colorScheme.onPrimary else pc, fontWeight = if (pc == GOOD) FontWeight.SemiBold else FontWeight.Normal)
                             }
