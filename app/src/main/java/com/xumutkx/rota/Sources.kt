@@ -1,0 +1,146 @@
+package com.xumutkx.rota
+
+import java.net.URLEncoder
+
+/** parser: 0 = generic DOM price scan, 1 = Google Flights aria-label, -1 = only opens (no scraping) */
+class Source(
+    val id: String,
+    val name: String,
+    val mode: Mode,
+    val parser: Int,
+    val defOn: Boolean,
+    val note: String = "",
+    val url: (Query) -> String
+)
+
+private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+private fun lc(s: String) = s.lowercase()
+private fun d(q: Query, p: String) = fmtDate(q.date, p)
+private fun r(q: Query, p: String) = if (q.ret.isEmpty()) "" else fmtDate(q.ret, p)
+private fun busSlug(q: Query) = "${q.from}-${q.to}"
+
+object Sources {
+    val all: List<Source> = listOf(
+        // ---------------- FLIGHTS ----------------
+        Source("gf", "Google Flights", Mode.FLIGHT, 1, true, "Tüm havayolları, komisyonsuz") { q ->
+            val t = if (q.ret.isEmpty()) "one way" else "through ${q.ret}"
+            "https://www.google.com/travel/flights?q=" + enc("Flights from ${q.from} to ${q.to} on ${q.date} $t ${q.adults} adults") + "&curr=TRY&hl=en&gl=TR"
+        },
+        Source("kayak", "Kayak", Mode.FLIGHT, 0, true) { q ->
+            "https://www.kayak.com.tr/flights/${q.from}-${q.to}/${q.date}" + (if (q.ret.isNotEmpty()) "/${q.ret}" else "") + "/${q.adults}adults?sort=price_a"
+        },
+        Source("momondo", "Momondo", Mode.FLIGHT, 0, true) { q ->
+            "https://www.momondo.com.tr/flight-search/${q.from}-${q.to}/${q.date}" + (if (q.ret.isNotEmpty()) "/${q.ret}" else "") + "/${q.adults}adults?sort=price_a"
+        },
+        Source("sky", "Skyscanner", Mode.FLIGHT, 0, true) { q ->
+            "https://www.skyscanner.com.tr/transport/flights/${lc(q.from)}/${lc(q.to)}/${d(q, "yyMMdd")}/" +
+                (if (q.ret.isNotEmpty()) "${r(q, "yyMMdd")}/" else "") + "?adultsv2=${q.adults}&cabinclass=economy&preferdirects=false"
+        },
+        Source("enuygun", "Enuygun", Mode.FLIGHT, 0, true, "Hizmet bedeli ekleyebilir") { q ->
+            "https://www.enuygun.com/ucak-bileti/arama/${lc(q.from)}-${lc(q.to)}/?gidis=${d(q, "dd.MM.yyyy")}" +
+                (if (q.ret.isNotEmpty()) "&donus=${r(q, "dd.MM.yyyy")}" else "") + "&yetiskin=${q.adults}&sinif=ekonomi&kalkis=${q.from}&varis=${q.to}"
+        },
+        Source("pgs", "Pegasus", Mode.FLIGHT, 0, true, "Hesabınla öğrenci/promo") { q ->
+            "https://web.flypgs.com/booking?language=tr&adultCount=${q.adults}&departurePort=${q.from}&arrivalPort=${q.to}&currency=TRY&dateOption=1&departureDate=${q.date}" +
+                (if (q.ret.isNotEmpty()) "&returnDate=${q.ret}" else "")
+        },
+        Source("kiwi", "Kiwi.com", Mode.FLIGHT, 0, false, "Kendi aktarma garantisi") { q ->
+            "https://www.kiwi.com/tr/search/results/${lc(q.from)}/${lc(q.to)}/${q.date}/" + (if (q.ret.isEmpty()) "no-return" else q.ret) + "?adults=${q.adults}&sortBy=price"
+        },
+        Source("trip", "Trip.com", Mode.FLIGHT, 0, false) { q ->
+            "https://tr.trip.com/flights/showfarefirst?dcity=${lc(q.from)}&acity=${lc(q.to)}&ddate=${q.date}" +
+                (if (q.ret.isNotEmpty()) "&rdate=${q.ret}&triptype=rt" else "&triptype=ow") + "&class=y&quantity=${q.adults}&locale=tr-TR&curr=TRY"
+        },
+        Source("obiletf", "Obilet Uçak", Mode.FLIGHT, 0, false) { q -> "https://www.obilet.com/ucuslar/${lc(q.from)}-${lc(q.to)}/${q.date}" },
+        Source("wizz", "Wizz Air", Mode.FLIGHT, 0, false, "Sadece Wizz rotaları") { q ->
+            "https://wizzair.com/tr-tr/booking/select-flight/${q.from}/${q.to}/${q.date}/" + (if (q.ret.isEmpty()) "null" else q.ret) + "/${q.adults}/0/0/null"
+        },
+        Source("ryan", "Ryanair", Mode.FLIGHT, 0, false, "Sadece Ryanair rotaları") { q ->
+            "https://www.ryanair.com/tr/tr/trip/flights/select?adults=${q.adults}&dateOut=${q.date}&originIata=${q.from}&destinationIata=${q.to}&isReturn=${q.ret.isNotEmpty()}" +
+                (if (q.ret.isNotEmpty()) "&dateIn=${q.ret}" else "")
+        },
+        Source("avs", "Aviasales", Mode.FLIGHT, 0, false) { q ->
+            "https://www.aviasales.com/search/${q.from}${d(q, "ddMM")}${q.to}" + (if (q.ret.isNotEmpty()) r(q, "ddMM") else "") + "${q.adults}"
+        },
+        Source("thy", "THY", Mode.FLIGHT, -1, true, "Hesabınla öğrenci fiyatı") { _ -> "https://www.turkishairlines.com/tr-tr/" },
+        Source("ajet", "AJet", Mode.FLIGHT, -1, true) { _ -> "https://ajet.com/tr" },
+        Source("sxs", "SunExpress", Mode.FLIGHT, -1, true) { _ -> "https://www.sunexpress.com/tr-tr/" },
+        Source("ucuza", "Ucuzabilet", Mode.FLIGHT, -1, true) { _ -> "https://www.ucuzabilet.com/" },
+        Source("turna", "Turna", Mode.FLIGHT, -1, true) { _ -> "https://www.turna.com/" },
+        Source("biletall", "Biletall", Mode.FLIGHT, -1, true) { _ -> "https://www.biletall.com/" },
+        Source("edreams", "eDreams", Mode.FLIGHT, -1, true) { q ->
+            "https://www.edreams.com/travel/#results/type=" + (if (q.ret.isEmpty()) "O" else "R") + ";from=${q.from};to=${q.to};dep=${q.date}" + (if (q.ret.isNotEmpty()) ";ret=${q.ret}" else "") + ";buyPath=36;adults=${q.adults}"
+        },
+        Source("expedia", "Expedia", Mode.FLIGHT, -1, true) { q ->
+            "https://www.expedia.com/Flights-Search?trip=" + (if (q.ret.isEmpty()) "oneway" else "roundtrip") +
+                "&leg1=from:${q.from},to:${q.to},departure:${d(q, "MM/dd/yyyy")}TANYT" + (if (q.ret.isNotEmpty()) "&leg2=from:${q.to},to:${q.from},departure:${r(q, "MM/dd/yyyy")}TANYT" else "") + "&passengers=adults:${q.adults}"
+        },
+
+        // ---------------- BUS ----------------
+        Source("obilet", "Obilet", Mode.BUS, 0, true, "Bugünün seferleri listelenir") { q -> "https://www.obilet.com/otobus-bileti/${busSlug(q)}" },
+        Source("enuygunb", "Enuygun Otobüs", Mode.BUS, 0, true) { q -> "https://www.enuygun.com/otobus-bileti/${busSlug(q)}/" },
+        Source("turnab", "Turna Otobüs", Mode.BUS, 0, true) { q -> "https://www.turna.com/otobus-bileti/${busSlug(q)}" },
+        Source("biletallb", "Biletall Otobüs", Mode.BUS, 0, false) { q -> "https://www.biletall.com/otobus-bileti/${busSlug(q)}" },
+        Source("ucuzab", "Ucuzabilet Otobüs", Mode.BUS, 0, false) { q -> "https://www.ucuzabilet.com/otobus-bileti/${busSlug(q)}" },
+        Source("gbus", "Google", Mode.BUS, -1, true) { q -> "https://www.google.com/search?q=" + enc("${q.fromName} ${q.toName} otobüs bileti ${longDate(q.date)}") },
+        Source("kamilkoc", "Kamil Koç", Mode.BUS, -1, true) { _ -> "https://www.kamilkoc.com.tr/" },
+        Source("pamukkale", "Pamukkale", Mode.BUS, -1, true) { _ -> "https://www.pamukkale.com.tr/" },
+        Source("metro", "Metro Turizm", Mode.BUS, -1, true) { _ -> "https://www.metroturizm.com.tr/" },
+        Source("varan", "Varan", Mode.BUS, -1, true) { _ -> "https://www.varan.com.tr/" },
+        Source("flix", "FlixBus", Mode.BUS, -1, true, "Yurt dışı") { _ -> "https://www.flixbus.com.tr/" },
+
+        // ---------------- HOTEL ----------------
+        Source("booking", "Booking.com", Mode.HOTEL, 0, true) { q ->
+            "https://www.booking.com/searchresults.tr.html?ss=${enc(q.toName)}&checkin=${q.date}&checkout=${q.ret}&group_adults=${q.adults}&no_rooms=1&group_children=0&order=price&selected_currency=TRY" +
+                (if (q.hostel) "&nflt=ht_id%3D203" else "")
+        },
+        Source("ghotel", "Google Hotels", Mode.HOTEL, 0, true) { q ->
+            "https://www.google.com/travel/search?q=" + enc((if (q.hostel) "hostels in " else "hotels in ") + "${q.toName} ${q.date} to ${q.ret}") + "&hl=en&gl=TR&curr=TRY"
+        },
+        Source("hotelscom", "Hotels.com", Mode.HOTEL, 0, true) { q ->
+            "https://tr.hotels.com/Hotel-Search?destination=${enc(q.toName)}&startDate=${q.date}&endDate=${q.ret}&adults=${q.adults}&rooms=1&sort=PRICE_LOW_TO_HIGH"
+        },
+        Source("kayakh", "Kayak Otel", Mode.HOTEL, 0, true) { q ->
+            "https://www.kayak.com.tr/hotels/${enc(q.toName)}/${q.date}/${q.ret}/${q.adults}adults?sort=price_a"
+        },
+        Source("hostelworld", "Hostelworld", Mode.HOTEL, 0, true, "Hostel, kadın yatakhanesi") { q ->
+            "https://www.hostelworld.com/pwa/s?q=${enc(q.toName)}&from=${q.date}&to=${q.ret}&guests=${q.adults}&sort=price"
+        },
+        Source("agoda", "Agoda", Mode.HOTEL, 0, false) { q ->
+            "https://www.agoda.com/tr-tr/search?textToSearch=${enc(q.toName)}&checkIn=${q.date}&checkOut=${q.ret}&adults=${q.adults}&rooms=1&sort=priceLowToHigh&currency=TRY"
+        },
+        Source("expediah", "Expedia Otel", Mode.HOTEL, 0, false) { q ->
+            "https://www.expedia.com/Hotel-Search?destination=${enc(q.toName)}&startDate=${q.date}&endDate=${q.ret}&adults=${q.adults}&sort=PRICE_LOW_TO_HIGH"
+        },
+        Source("momondoh", "Momondo Otel", Mode.HOTEL, 0, false) { q ->
+            "https://www.momondo.com.tr/hotel-search/${enc(q.toName)}/${q.date}/${q.ret}/${q.adults}adults?sort=price_a"
+        },
+        Source("airbnb", "Airbnb", Mode.HOTEL, 0, false) { q ->
+            "https://www.airbnb.com.tr/s/${enc(q.toName)}/homes?checkin=${q.date}&checkout=${q.ret}&adults=${q.adults}"
+        },
+        Source("triph", "Trip.com Otel", Mode.HOTEL, -1, true) { q -> "https://tr.trip.com/hotels/list?keyword=${enc(q.toName)}&checkin=${q.date}&checkout=${q.ret}&adult=${q.adults}" },
+        Source("trivago", "Trivago", Mode.HOTEL, -1, true) { q -> "https://www.trivago.com.tr/tr/srl?search=" + enc(q.toName) },
+        Source("etstur", "Etstur", Mode.HOTEL, -1, true, "Yurt içi") { _ -> "https://www.etstur.com/" },
+        Source("jolly", "Jolly", Mode.HOTEL, -1, true, "Yurt içi") { _ -> "https://www.jollytur.com/" },
+        Source("otelz", "Otelz", Mode.HOTEL, -1, true, "Yurt içi") { _ -> "https://www.otelz.com/" },
+        Source("tatilsepeti", "Tatilsepeti", Mode.HOTEL, -1, true, "Yurt içi") { _ -> "https://www.tatilsepeti.com/" },
+        Source("enuygunh", "Enuygun Otel", Mode.HOTEL, -1, true) { _ -> "https://www.enuygun.com/otel/" },
+        Source("skyh", "Skyscanner Otel", Mode.HOTEL, -1, true) { _ -> "https://www.skyscanner.com.tr/oteller" }
+    )
+
+    fun of(mode: Mode) = all.filter { it.mode == mode }
+    fun byId(id: String) = all.firstOrNull { it.id == id }
+}
+
+val AIRLINES = listOf(
+    "Pegasus", "Turkish Airlines", "Türk Hava Yolları", "THY", "AJet", "AnadoluJet", "SunExpress", "Corendon", "Freebird",
+    "Wizz Air", "Ryanair", "easyJet", "Lufthansa", "KLM", "Air France", "British Airways", "Emirates", "Qatar Airways",
+    "Etihad", "flydubai", "Air Arabia", "Saudia", "Air India", "IndiGo", "Aegean", "LOT", "Swiss", "Austrian",
+    "Transavia", "Vueling", "Iberia", "ITA", "Eurowings", "SAS", "Finnair", "Norwegian", "Azerbaijan Airlines",
+    "Georgian Airways", "Royal Jordanian", "EgyptAir", "Ethiopian", "Kenya Airways", "Royal Air Maroc", "Gulf Air",
+    "Oman Air", "Kuwait Airways", "Uzbekistan", "Air Astana", "Singapore Airlines", "Thai", "Malaysia", "Cathay",
+    "Korean Air", "Delta", "United", "American", "Air Canada", "Pobeda", "Aeroflot", "SkyUp", "Air Serbia", "Croatia",
+    "Kamil Koç", "Pamukkale", "Metro Turizm", "Ali Osman Ulusoy", "Nilüfer", "Varan", "Süha", "Efe Tur", "Lüks Karadeniz",
+    "Kontur", "Has Turizm", "Anadolu Ulaşım", "Öz Sivas", "Truva", "Uludağ", "Ankara Turizm", "Isparta Petrol", "FlixBus", "Best Van",
+    "Lider Diyarbakır", "Star Ağrı", "Mersin Seyahat", "Özkaymak", "Kâmil Koç", "Aydın Turizm", "Hatay Can", "Astor", "Benli"
+)
