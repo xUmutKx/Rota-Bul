@@ -193,7 +193,7 @@ object Parse {
             if (mode != Mode.HOTEL && times.isEmpty()) continue
             val company = AIRLINES.firstOrNull { text.contains(it, ignoreCase = true) }
             val title = when (mode) {
-                Mode.HOTEL -> lines.firstOrNull { l -> l.length in 4..70 && l.any { it.isLetter() } && !l.contains("₺") && !l.contains("TL") && l.count { it.isDigit() } < 4 } ?: src.name
+                Mode.HOTEL -> hotelName(lines) ?: continue
                 else -> company ?: lines.firstOrNull { l -> l.length in 3..40 && l.count { it.isLetter() } > 3 && !TIME.containsMatchIn(l) && !l.contains("₺") && !l.contains("TL") } ?: src.name
             }
             val otherDay = if (mode != Mode.HOTEL && !dateOk(text, q.date)) (DATE_TR.find(text)?.value ?: DATE_NUM.find(text)?.value ?: "") else ""
@@ -207,7 +207,7 @@ object Parse {
             val codes = IATA.findAll(text).map { it.value }.filter { Places.get(it) != null }.toList()
             val twoLegs = mode == Mode.FLIGHT && q.ret.isNotEmpty() && times.size >= 4
             val sub = when (mode) {
-                Mode.HOTEL -> lines.drop(1).filter { l -> !l.contains("₺") && !l.contains("TL") && l.length in 3..60 }.take(2).joinToString(" · ")
+                Mode.HOTEL -> hotelSub(lines, title)
                 Mode.BUS -> (if (otherDay.isNotEmpty()) "Günlük sefer · fiyat $otherDay tarihli · " else "") +
                     lines.filter { l -> l.length in 3..50 && !TIME.containsMatchIn(l) && !l.contains("₺") && !l.contains("TL") && l != title && !DATE_TR.containsMatchIn(l) && !l.contains("Satın", true) }.take(2).joinToString(" · ")
                 else -> ""
@@ -227,6 +227,26 @@ object Parse {
                 stops2 = stops2, bag = bag, raw = lines.take(14).joinToString("\n")))
         }
         return out.sortedBy { it.price }.take(25)
+    }
+
+    private val JUNK = Regex("^(resim|fotoğraf|foto|photo|image|görsel|slide)\\s*\\d+\\s*/\\s*\\d+|sonraki|önceki|next|previous|favori|misafirlerin|guest favou?rite|reklam|sponsor|kaydet|paylaş|haritada göster|rezervasyon|fırsat|indirim|%|gecelik|vergiler|dahil|ücretsiz iptal|tümüyle|geri ödeme|yorum|review|üzerinden|mükemmel|harika|çok iyi|\\d\\s*(km|m)\\b|uzaklıkta|merkezine", RegexOption.IGNORE_CASE)
+    private val PREFIX = Regex("^(resim|fotoğraf|photo|image)\\s*\\d+\\s*/\\s*\\d+\\.?\\s*([^.]{0,30}\\.)?\\s*", RegexOption.IGNORE_CASE)
+
+    /** Picks the real hotel name: the line repeated inside image captions wins, junk/navigation lines are skipped. */
+    fun hotelName(lines: List<String>): String? {
+        val cleaned = lines.map { PREFIX.replace(it, "").trim() }.filter { it.length in 3..70 && it.count { c -> c.isLetter() } >= 3 }
+        val cand = cleaned.filter { l -> !JUNK.containsMatchIn(l) && !l.contains("₺") && !l.contains(" TL") && l.count { it.isDigit() } < 4 }
+        if (cand.isEmpty()) return null
+        val freq = cand.groupingBy { it }.eachCount()
+        return cand.maxByOrNull { (freq[it] ?: 0) * 10 + (lines.count { l -> l.contains(it) && l != it }) * 5 - cand.indexOf(it) }
+    }
+
+    fun hotelSub(lines: List<String>, title: String): String {
+        val rating = lines.firstOrNull { Regex("^\\d[.,]\\d$").matches(it) }
+        val reviews = lines.firstOrNull { Regex("\\d[\\d.]*\\s*(yorum|değerlendirme|review)", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+        val area = lines.firstOrNull { it != title && it.length in 3..40 && !JUNK.containsMatchIn(it) && !it.contains(title) && it.count { c -> c.isDigit() } == 0 && !it.contains("₺") }
+        val extras = lines.filter { Regex("ücretsiz iptal|tümüyle geri ödemeli|kahvaltı dahil|breakfast", RegexOption.IGNORE_CASE).containsMatchIn(it) }.distinct().take(1)
+        return (listOfNotNull(rating?.let { "★$it" }, reviews, area) + extras).joinToString(" · ")
     }
 
     private val TRMONTHS = listOf("ocak", "şubat", "mart", "nisan", "mayıs", "haziran", "temmuz", "ağustos", "eylül", "ekim", "kasım", "aralık")

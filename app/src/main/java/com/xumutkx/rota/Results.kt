@@ -438,10 +438,6 @@ fun OfferSheet(o: Offer, q: Query, all: List<Offer>, onAlarm: () -> Unit, onDism
                     Store.defaultPax()?.let { p -> AssistChip({ Nav.go(Screen.Passengers) }, { Text("${p.first} ${p.last}") }, leadingIcon = { Icon(Icons.Filled.Person, null, Modifier.size(16.dp)) }) }
                 }
             }
-            if (o.raw.isNotEmpty() && o.src != "gf") item {
-                SectionLabel("Sitede görünen")
-                Card2 { Text(o.raw, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
             item {
                 Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

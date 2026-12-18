@@ -65,8 +65,8 @@ object Tiles {
             sem.withPermit {
                 val bmp = withContext(Dispatchers.IO) {
                     runCatching {
-                        val c = URL("https://${"abcd"[(x + y) % 4]}.basemaps.cartocdn.com/dark_all/$z/$x/$y@2x.png").openConnection() as HttpURLConnection
-                        c.setRequestProperty("User-Agent", "RotaBul/1.0 (Android)"); c.connectTimeout = 10000; c.readTimeout = 10000
+                        val c = URL("https://tile.openstreetmap.org/$z/$x/$y.png").openConnection() as HttpURLConnection
+                        c.setRequestProperty("User-Agent", "RotaBul/1.0 (Android; github.com/xUmutKx/Rota-Bul)"); c.connectTimeout = 10000; c.readTimeout = 10000
                         c.inputStream.use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
                     }.getOrNull()
                 }
@@ -77,6 +77,13 @@ object Tiles {
 }
 
 private const val TS = 256.0
+
+/** OSM tiles → AMOLED: invert + desaturate + darken. */
+private val DARK = androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(floatArrayOf(
+    -0.28f, -0.55f, -0.10f, 0f, 235f,
+    -0.28f, -0.55f, -0.10f, 0f, 238f,
+    -0.28f, -0.55f, -0.10f, 0f, 245f,
+    0f, 0f, 0f, 1f, 0f)))
 fun lonToX(lon: Double, z: Double) = (lon + 180.0) / 360.0 * TS * 2.0.pow(z)
 fun latToY(lat: Double, z: Double): Double { val r = Math.toRadians(lat); return (1 - ln(tan(r) + 1 / Math.cos(r)) / PI) / 2 * TS * 2.0.pow(z) }
 fun xToLon(x: Double, z: Double) = x / (TS * 2.0.pow(z)) * 360.0 - 180.0
@@ -146,7 +153,7 @@ fun MapView(st: MapState, pins: List<Pin>, modifier: Modifier = Modifier, onTap:
                 val left = ((tx * TS - x0) * scale).toFloat(); val top = ((ty * TS - y0) * scale).toFloat()
                 if (bmp != null) {
                     drawImage(bmp, srcOffset = IntOffset.Zero, srcSize = IntSize(bmp.width, bmp.height),
-                        dstOffset = IntOffset(left.roundToInt(), top.roundToInt()), dstSize = IntSize(tpx.roundToInt() + 1, tpx.roundToInt() + 1))
+                        dstOffset = IntOffset(left.roundToInt(), top.roundToInt()), dstSize = IntSize(tpx.roundToInt() + 1, tpx.roundToInt() + 1), colorFilter = DARK)
                 } else scope.launch { Tiles.load(lvl, wx, ty) }
             }
         }
@@ -161,7 +168,7 @@ fun MapView(st: MapState, pins: List<Pin>, modifier: Modifier = Modifier, onTap:
                 Box(Modifier.offset((-4).dp, (-4).dp).size(8.dp).clip(CircleShape).background(if (p.hot) GOOD else Color.White))
             }
         }
-        Text("© OpenStreetMap © CARTO", color = Color(0x88FFFFFF), fontSize = 9.sp, modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp))
+        Text("© OpenStreetMap", color = Color(0x88FFFFFF), fontSize = 9.sp, modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp))
         Column(Modifier.align(Alignment.CenterEnd).padding(10.dp)) {
             SmallFloatingActionButton({ st.zoom = (st.zoom + 1).coerceAtMost(18.5) }, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { Icon(Icons.Filled.Add, null) }
             Spacer(Modifier.height(8.dp))
@@ -244,5 +251,27 @@ fun HotelMap(offers: List<Offer>, q: Query, modifier: Modifier, onOpen: (Offer) 
         MapView(st, pins, Modifier.fillMaxSize(), onPin = { p -> list.firstOrNull { it.title == p.id }?.let(onOpen) })
         Text("${pins.size}/${list.size} otel haritada", style = MaterialTheme.typography.labelSmall, color = Color.White,
             modifier = Modifier.align(Alignment.TopCenter).padding(8.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xCC000000)).padding(horizontal = 10.dp, vertical = 4.dp))
+    }
+}
+
+object Loc {
+    @android.annotation.SuppressLint("MissingPermission")
+    suspend fun current(ctx: android.content.Context): Pair<Double, Double>? {
+        if (ctx.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) return null
+        val lm = ctx.getSystemService(android.location.LocationManager::class.java) ?: return null
+        val last = lm.getProviders(true).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
+        if (last != null && System.currentTimeMillis() - last.time < 30 * 60_000) return last.latitude to last.longitude
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val prov = listOf(android.location.LocationManager.NETWORK_PROVIDER, android.location.LocationManager.GPS_PROVIDER).firstOrNull { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+            if (prov != null) {
+                val fresh = kotlinx.coroutines.withTimeoutOrNull(12000) {
+                    kotlinx.coroutines.suspendCancellableCoroutine<android.location.Location?> { c ->
+                        lm.getCurrentLocation(prov, null, ctx.mainExecutor) { l -> if (c.isActive) c.resumeWith(Result.success(l)) }
+                    }
+                }
+                if (fresh != null) return fresh.latitude to fresh.longitude
+            }
+        }
+        return last?.let { it.latitude to it.longitude }
     }
 }

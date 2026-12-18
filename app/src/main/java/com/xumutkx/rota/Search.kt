@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -235,7 +236,31 @@ fun DateBox(modifier: Modifier, label: String, date: String, onClick: () -> Unit
 fun PlacePicker(mode: Mode, isFrom: Boolean, onDismiss: () -> Unit, onPick: (String, String) -> Unit) {
     var q by remember { mutableStateOf("") }
     var map by remember { mutableStateOf(false) }
+    var locating by remember { mutableStateOf(false) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     val geo = remember { mutableStateListOf<GeoHit>() }
+    fun useLocation() {
+        locating = true
+        scope.launch {
+            val p = Loc.current(ctx)
+            if (p == null) { locating = false; android.widget.Toast.makeText(ctx, "Konum alınamadı", android.widget.Toast.LENGTH_SHORT).show(); return@launch }
+            val here = Place("", "", "", "", p.first, p.second)
+            when (mode) {
+                Mode.FLIGHT -> Places.all.minByOrNull { Places.km(it, here) }?.let { onPick(it.code, it.city) }
+                Mode.BUS -> Places.busData.minByOrNull { Places.km(it, here) }?.let { onPick(it.code, it.city) }
+                Mode.HOTEL -> {
+                    val h = Geo.reverse(p.first, p.second, 14)
+                    val name = h?.let { g -> listOf(g.name, g.detail.substringBefore(',')).filter { it.isNotEmpty() }.distinct().joinToString(", ") } ?: "Konumum"
+                    onPick(Places.slug(name), name)
+                }
+            }
+            locating = false
+        }
+    }
+    val perm = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        if (r.values.any { it }) useLocation()
+    }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val kb = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(250); runCatching { focus.requestFocus() }; kb?.show() }
@@ -277,6 +302,14 @@ fun PlacePicker(mode: Mode, isFrom: Boolean, onDismiss: () -> Unit, onPick: (Str
                 shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().focusRequester(focus)
             )
             LazyColumn(Modifier.weight(1f)) {
+                item {
+                    RowItem(Icons.Filled.MyLocation, if (locating) "Konum alınıyor…" else "Konumum",
+                        when (mode) { Mode.FLIGHT -> "En yakın havalimanı"; Mode.BUS -> "En yakın şehir"; Mode.HOTEL -> "Bulunduğun semt" }, onClick = {
+                            kb?.hide()
+                            if (ctx.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) useLocation()
+                            else perm.launch(arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.ACCESS_FINE_LOCATION))
+                        })
+                }
                 item { RowItem(Icons.Filled.Map, "Haritadan seç", "Haritada dokunduğun yer", onClick = { kb?.hide(); map = true }) }
                 if (mode == Mode.FLIGHT) {
                     val metros = airports.groupBy { it.metro }.filter { it.value.size > 1 }
