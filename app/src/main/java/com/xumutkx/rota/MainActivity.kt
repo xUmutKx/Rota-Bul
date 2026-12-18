@@ -69,6 +69,7 @@ class MainActivity : ComponentActivity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         if (intent?.hasExtra("alarm") == true) Nav.stack.add(Screen.Alarms)
         setContent { RotaTheme { Root() } }
+        WebEngine.host = java.lang.ref.WeakReference(window.decorView as android.view.ViewGroup)
     }
 
     override fun onPause() { super.onPause(); Store.save() }

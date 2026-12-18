@@ -278,11 +278,13 @@ fun PlacePicker(mode: Mode, isFrom: Boolean, onDismiss: () -> Unit, onPick: (Str
 
 object CalCache {
     val prices = mutableStateMapOf<String, Double>() // route|date
+    val campaign = mutableStateMapOf<String, Boolean>()
     val loaded = HashSet<String>()
 }
 
 @Composable
 fun CalendarSheet(f: Form, onDismiss: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val range = f.round
     var phase by remember { mutableIntStateOf(0) }
     val today = LocalDate.now()
@@ -297,7 +299,7 @@ fun CalendarSheet(f: Form, onDismiss: () -> Unit) {
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.CenterHorizontally)
             )
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.Center) {
-                Legend(GOOD, "Ucuz"); Spacer(Modifier.width(14.dp)); Legend(MaterialTheme.colorScheme.onSurfaceVariant, "Normal"); Spacer(Modifier.width(14.dp)); Legend(BAD, "Pahalı")
+                Legend(GOOD, "Ucuz"); Spacer(Modifier.width(14.dp)); Legend(MaterialTheme.colorScheme.onSurfaceVariant, "Normal"); Spacer(Modifier.width(14.dp)); Legend(BAD, "Pahalı"); Spacer(Modifier.width(14.dp)); Text("• kampanya", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                 listOf("Pt", "Sa", "Ça", "Pe", "Cu", "Ct", "Pz").forEach {
@@ -310,6 +312,13 @@ fun CalendarSheet(f: Form, onDismiss: () -> Unit) {
                         if (f.mode == Mode.FLIGHT && rf.isNotEmpty() && rt.isNotEmpty()) {
                             val k = "$route|$ym"
                             if (CalCache.loaded.add(k)) {
+                                val first = ym.atDay(1).let { if (it.isBefore(today)) today else it }
+                                runCatching { Api.pegasusMonth(ctx, rf, rt, first.toString()) }.getOrDefault(emptyList()).forEach { c ->
+                                    val key = "$route|${c.date}"
+                                    val old = CalCache.prices[key]
+                                    if (old == null || c.price < old) CalCache.prices[key] = c.price
+                                    if (c.campaign) CalCache.campaign[key] = true
+                                }
                                 for (day in listOf(1, 15)) {
                                     val dd = ym.atDay(day).let { if (it.isBefore(today)) today else it }
                                     Api.calendar(rf, rt, dd.toString()).forEach { c ->
@@ -377,7 +386,8 @@ fun Month(ym: YearMonth, today: LocalDate, f: Form, phase: Int, route: String, o
                             ) {
                                 Text("${d.dayOfMonth}", fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                                     color = when { sel -> MaterialTheme.colorScheme.onPrimary; past -> MaterialTheme.colorScheme.outline; else -> MaterialTheme.colorScheme.onSurface })
-                                if (p != null) Text(compact(p), fontSize = 10.sp, maxLines = 1, color = if (sel) MaterialTheme.colorScheme.onPrimary else pc, fontWeight = if (pc == GOOD) FontWeight.SemiBold else FontWeight.Normal)
+                                if (p != null) Text(compact(p) + if (CalCache.campaign["$route|$d"] == true) "•" else "", fontSize = 10.sp, maxLines = 1,
+                                    color = if (sel) MaterialTheme.colorScheme.onPrimary else pc, fontWeight = if (pc == GOOD) FontWeight.SemiBold else FontWeight.Normal)
                             }
                         }
                     }

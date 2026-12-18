@@ -35,6 +35,26 @@ object Engine {
         list.forEach { onState(it.id, SrcState(0)) }
         if (q.mode == Mode.FLIGHT) {
             launch {
+                onState("pgs-api", SrcState(1))
+                val m = runCatching { Api.pegasusMonth(ctx, q.from, q.to, q.date) }.getOrDefault(emptyList())
+                m.forEach { Store.record(Mode.FLIGHT, q.from, q.to, it.date, it.price) }
+                val dep = m.firstOrNull { it.date == q.date }
+                var offers = emptyList<Offer>()
+                if (dep != null) {
+                    val ret = if (q.ret.isNotEmpty()) runCatching { Api.pegasusMonth(ctx, q.to, q.from, q.ret) }.getOrDefault(emptyList()).also { l ->
+                        l.forEach { Store.record(Mode.FLIGHT, q.to, q.from, it.date, it.price) } }.firstOrNull { it.date == q.ret } else null
+                    if (q.ret.isEmpty() || ret != null) {
+                        val p = (dep.price + (ret?.price ?: 0.0)) * q.adults
+                        val camp = dep.campaign || ret?.campaign == true
+                        offers = listOf(Offer("pgs-api", "Pegasus", p, Store.fee("pgs", p), "Pegasus",
+                            (if (camp) "Kampanyalı fiyat · " else "") + "en düşük tarife" + if (ret != null) " · gidiş ${money(dep.price)} + dönüş ${money(ret.price)}" else "",
+                            url = Sources.byId("pgs")!!.url(q.copy(from = dep.from, to = dep.to)), fa = dep.from, ta = dep.to,
+                            bag = "Kabin", raw = "Pegasus fiyat takvimi (canlı)"))
+                    }
+                }
+                onOffers(offers); onState("pgs-api", SrcState(if (offers.isEmpty()) 3 else 2, offers.size, offers.minOfOrNull { it.price } ?: 0.0))
+            }
+            launch {
                 onState("avs-cal", SrcState(1))
                 val c = Api.calendar(q.from, q.to, q.date).filter { it.date == q.date && it.changes <= q.maxStops }
                 val offers = c.map { Offer("avs-cal", "Aviasales (önbellek)", it.price, 0.0, it.gate.ifEmpty { "En düşük kayıtlı" },
@@ -236,13 +256,16 @@ data class Tip(val kind: Int, val text: String, val price: Double, val q: Query?
 object Suggest {
     private fun shiftRet(q: Query, days: Long) = if (q.ret.isEmpty()) "" else parseDate(q.ret)?.plusDays(days)?.toString() ?: q.ret
 
-    suspend fun build(q: Query): List<Tip> = coroutineScope {
+    suspend fun build(ctx: Context, q: Query): List<Tip> = coroutineScope {
         val out = ArrayList<Tip>()
         Sources.smart(q).notes.forEach { out.add(Tip(3, it, 0.0, null)) }
         val d0 = parseDate(q.date) ?: return@coroutineScope out
         val today = LocalDate.now()
         if (q.mode == Mode.FLIGHT) {
-            val cal = async { Api.calendar(q.from, q.to, q.date) }
+            val cal = async {
+                val pg = runCatching { Api.pegasusMonth(ctx, q.from, q.to, q.date) }.getOrDefault(emptyList()).map { CalPrice(it.date, it.price, 0, if (it.campaign) "Pegasus kampanya" else "Pegasus") }
+                (Api.calendar(q.from, q.to, q.date) + pg).groupBy { it.date }.map { e -> e.value.minBy { it.price } }
+            }
             val alts = (Places.nearby(q.from, Mode.FLIGHT, 380.0).map { Triple(it.first, it.second, true) } +
                 Places.nearby(q.to, Mode.FLIGHT, 380.0).map { Triple(it.first, it.second, false) })
                 .filter { (p, _, isFrom) -> p.code != (if (isFrom) q.to else q.from) }
@@ -262,7 +285,7 @@ object Suggest {
             }.minByOrNull { it.price }?.let { x ->
                 if (base == null || x.price < base * 0.93) {
                     val delta = java.time.temporal.ChronoUnit.DAYS.between(d0, parseDate(x.date))
-                    out.add(0, Tip(0, "${longDate(x.date)} gidersen" + (if (base != null) " · ${money(base - x.price)} ucuz" else ""), x.price,
+                    out.add(0, Tip(0, "${longDate(x.date)} gidersen" + (if (x.gate.startsWith("Pegasus")) " (${x.gate})" else "") + (if (base != null) " · ${money(base - x.price)} ucuz" else ""), x.price,
                         q.copy(date = x.date, ret = shiftRet(q, delta))))
                 }
             }

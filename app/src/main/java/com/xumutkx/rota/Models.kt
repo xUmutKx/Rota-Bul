@@ -143,7 +143,7 @@ data class Account(
 
 data class Settings(
     val theme: Int = 0, val accent: Int = 0xFFFFFFFF.toInt(), val dynamic: Boolean = false,
-    val tpToken: String = "", val serpKey: String = "", val parallel: Int = 4, val timeout: Int = 18,
+    val tpToken: String = "", val serpKey: String = "", val parallel: Int = 5, val timeout: Int = 14,
     val alarmHours: Int = 6, val mct: Int = 180, val detour: Double = 2.2, val overnight: Boolean = true,
     val anim: Boolean = true, val inApp: Boolean = true, val smartSrc: Boolean = true,
     val seat: Int = 0, val meal: Int = 0, val bag: Int = 0, val busSeat: Int = 0

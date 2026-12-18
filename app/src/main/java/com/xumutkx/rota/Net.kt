@@ -36,9 +36,26 @@ object Http {
     }
 }
 
+object HttpPost {
+    suspend fun json(url: String, body: String, headers: Map<String, String> = emptyMap(), timeout: Int = 12000): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.connectTimeout = timeout; c.readTimeout = timeout; c.requestMethod = "POST"; c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.setRequestProperty("Accept", "application/json, text/plain, */*")
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:142.0) Gecko/20100101 Firefox/142.0")
+            headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+            c.outputStream.use { it.write(body.toByteArray()) }
+            try { if (c.responseCode in 200..299) c.inputStream.bufferedReader().readText() else null } finally { c.disconnect() }
+        }.getOrNull()
+    }
+}
+
 /** Headless WebView: loads a real page (same as a browser would) and reads prices from DOM. */
 object WebEngine {
     const val UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
+    var host: java.lang.ref.WeakReference<android.view.ViewGroup>? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     suspend fun scrape(ctx: Context, url: String, js: String, timeoutMs: Long): String? = withContext(Dispatchers.Main) {
@@ -50,8 +67,14 @@ object WebEngine {
             wv.settings.loadsImagesAutomatically = false
             wv.settings.userAgentString = UA
             wv.webViewClient = WebViewClient()
-            wv.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY))
-            wv.layout(0, 0, 1080, 2400)
+            val root = host?.get()
+            if (root != null && root.isAttachedToWindow) {
+                // attached behind app content so the page really renders (rAF, lazy lists, hydration)
+                root.addView(wv, 0, android.widget.FrameLayout.LayoutParams(root.width.coerceAtLeast(720), root.height.coerceAtLeast(1400)))
+            } else {
+                wv.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY))
+                wv.layout(0, 0, 1080, 2400)
+            }
             wv.loadUrl(url)
             val t0 = SystemClock.uptimeMillis()
             var last: String? = null
@@ -69,7 +92,32 @@ object WebEngine {
         } catch (e: Throwable) {
             null
         } finally {
-            runCatching { wv.stopLoading(); wv.destroy() }
+            runCatching { (wv.parent as? android.view.ViewGroup)?.removeView(wv); wv.stopLoading(); wv.destroy() }
+        }
+    }
+
+    /** Runs fetch() inside a real page of [origin] (site cookies / bot checks pass like a browser) and returns the body. */
+    @SuppressLint("SetJavaScriptEnabled")
+    suspend fun fetchInPage(ctx: Context, origin: String, fetchUrl: String, body: String, headers: Map<String, String>, timeoutMs: Long = 20000): String? = withContext(Dispatchers.Main) {
+        val wv = WebView(ctx.applicationContext)
+        try {
+            wv.settings.javaScriptEnabled = true; wv.settings.domStorageEnabled = true; wv.settings.blockNetworkImage = true
+            wv.settings.userAgentString = UA
+            wv.webViewClient = WebViewClient()
+            host?.get()?.takeIf { it.isAttachedToWindow }?.addView(wv, 0, android.widget.FrameLayout.LayoutParams(720, 1400))
+            wv.loadUrl(origin)
+            delay(3500)
+            val h = JSONObject().apply { put("Content-Type", "application/json"); headers.forEach { (k, v) -> put(k, v) } }
+            wv.evaluateJavascript("window.__rb=null;fetch(${JSONObject.quote(fetchUrl)},{method:'POST',headers:$h,body:${JSONObject.quote(body)},credentials:'include'}).then(function(r){return r.text()}).then(function(t){window.__rb=t}).catch(function(e){window.__rb='ERR'});", null)
+            val t0 = SystemClock.uptimeMillis()
+            while (SystemClock.uptimeMillis() - t0 < timeoutMs) {
+                delay(700)
+                val r = eval(wv, "(function(){return window.__rb})()")
+                if (r != null) return@withContext if (r == "ERR") null else r
+            }
+            null
+        } catch (e: Throwable) { null } finally {
+            runCatching { (wv.parent as? android.view.ViewGroup)?.removeView(wv); wv.stopLoading(); wv.destroy() }
         }
     }
 
@@ -217,7 +265,44 @@ data class CalPrice(val date: String, val price: Double, val changes: Int, val g
 
 data class TpFlight(val from: String, val to: String, val price: Double, val airline: String, val num: String, val dep: LocalDateTime, val arr: LocalDateTime, val transfers: Int, val link: String, val depS: Long, val arrS: Long)
 
+data class PgsDay(val date: String, val price: Double, val campaign: Boolean, val from: String, val to: String)
+
 object Api {
+    private val pgsCache = HashMap<String, List<PgsDay>>()
+    private fun pgsPorts(code: String): List<String> = when (Places.get(code)?.metro ?: code) { "IST" -> listOf("SAW", "IST"); else -> listOf(code) }
+
+    /** Pegasus fiyat takvimi (kampanyalı günler dahil) — gerçek, canlı fiyat. Bir ay döner. */
+    suspend fun pegasusMonth(ctx: Context?, o: String, d: String, date: String): List<PgsDay> {
+        val out = ArrayList<PgsDay>()
+        for (op in pgsPorts(o)) for (dp in pgsPorts(d)) {
+            val key = "$op|$dp|${date.take(7)}"
+            val cached = pgsCache[key]
+            if (cached != null) { out.addAll(cached); continue }
+            val body = JSONObject().put("depPort", op).put("arrPort", dp).put("flightDate", date).put("currency", "TRY").toString()
+            val hdr = mapOf("X-Platform" to "web", "X-Version" to "1.66.0")
+            var res = HttpPost.json("https://www.flypgs.com/apint/cheapfare/flight-calender-prices", body, hdr)
+            if ((res == null || !res.contains("cheapFare")) && ctx != null)
+                res = WebEngine.fetchInPage(ctx, "https://www.flypgs.com/", "https://www.flypgs.com/apint/cheapfare/flight-calender-prices", body, hdr)
+            val list = ArrayList<PgsDay>()
+            try {
+                val months = JSONObject(res ?: "{}").optJSONArray("cheapFareFlightCalenderModelList")
+                if (months != null) for (i in 0 until months.length()) {
+                    val days = months.getJSONObject(i).optJSONArray("days") ?: continue
+                    for (k in 0 until days.length()) {
+                        val x = days.getJSONObject(k)
+                        if (x.optString("availFlightMessage") == "NO_FARE") continue
+                        val amt = x.optJSONObject("cheapFare")?.optDouble("amount") ?: continue
+                        if (amt.isNaN() || amt <= 0) continue
+                        list.add(PgsDay(x.optString("flightDate").take(10), amt, x.optBoolean("campaignFare"), op, dp))
+                    }
+                }
+            } catch (e: Exception) { }
+            if (list.isNotEmpty()) pgsCache[key] = list
+            out.addAll(list)
+        }
+        return out.groupBy { it.date }.map { e -> e.value.minBy { it.price } }
+    }
+
     /** Aviasales public calendar (cached real searches, no key). */
     suspend fun calendar(o: String, d: String, date: String): List<CalPrice> {
         val path = "/calendar_preload?origin=$o&destination=$d&depart_date=$date&one_way=true&currency=try"

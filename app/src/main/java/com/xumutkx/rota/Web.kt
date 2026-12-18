@@ -168,6 +168,8 @@ fun WebScreen(url: String, title: String) {
                     settings.setSupportMultipleWindows(false)
                     settings.userAgentString = WebEngine.UA
                     setBackgroundColor(android.graphics.Color.BLACK)
+                    if (android.os.Build.VERSION.SDK_INT >= 33) settings.setAlgorithmicDarkeningAllowed(true)
+                    else if (android.os.Build.VERSION.SDK_INT >= 29) { @Suppress("DEPRECATION") settings.setForceDark(android.webkit.WebSettings.FORCE_DARK_ON) }
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                             val u = request.url.toString()

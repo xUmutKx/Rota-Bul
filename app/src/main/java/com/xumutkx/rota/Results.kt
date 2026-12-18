@@ -82,7 +82,7 @@ fun ResultsScreen(q: Query) {
             st.done = true
             Store.save()
         }
-        launch { val t = runCatching { Suggest.build(q) }.getOrDefault(emptyList()); st.tips.addAll(t) }
+        launch { val t = runCatching { Suggest.build(ctx, q) }.getOrDefault(emptyList()); st.tips.addAll(t) }
         if (q.mode == Mode.FLIGHT && q.smart && q.maxStops > 0 && q.ret.isEmpty()) launch {
             st.smartRunning = true
             val c = runCatching { Smart.find(q) { st.smartMsg = it } }.getOrDefault(emptyList())
@@ -206,7 +206,7 @@ fun SourceRow(st: ResultState, sel: String?, onRetry: (String) -> Unit, onSel: (
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(ids, key = { it }) { id ->
             val s = st.states[id] ?: SrcState()
-            val name = Sources.byId(id)?.name ?: when (id) { "avs-cal" -> "Aviasales önbellek"; "tp" -> "Travelpayouts"; "serp" -> "Google API"; "serph" -> "Google Hotels API"; else -> id }
+            val name = Sources.byId(id)?.name ?: when (id) { "avs-cal" -> "Aviasales önbellek"; "pgs-api" -> "Pegasus takvim"; "tp" -> "Travelpayouts"; "serp" -> "Google API"; "serph" -> "Google Hotels API"; else -> id }
             FilterChip(
                 selected = sel == id,
                 onClick = { if (s.state == 3) onRetry(id) else onSel(id) },
