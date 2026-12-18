@@ -57,16 +57,27 @@ fun ResultsScreen(q: Query) {
     var srcF by remember { mutableStateOf<String?>(null) }
     var alarm by remember { mutableStateOf(false) }
     var verifying by remember { mutableStateOf<Combo?>(null) }
+    var detail by remember { mutableStateOf<Offer?>(null) }
+    val addOffers: (List<Offer>) -> Unit = { list ->
+        list.forEach { o -> val k = okey(o); if (st.offers.none { okey(it) == k }) st.offers.add(o) }
+        list.minOfOrNull { it.price }?.let { Store.record(q.mode, q.from, q.to, q.date, it) }
+    }
+    val retry: (String) -> Unit = { id ->
+        val src = Sources.byId(id)
+        if (src != null && src.parser >= 0 && st.states[id]?.state != 1) scope.launch {
+            st.states[id] = SrcState(1)
+            val r = runCatching { Engine.scrapeSource(ctx, src, q) }.getOrDefault(emptyList())
+            addOffers(r)
+            st.states[id] = SrcState(if (r.isEmpty()) 3 else 2, r.size, r.minOfOrNull { it.price } ?: 0.0)
+        }
+    }
 
     LaunchedEffect(q.key()) {
         if (st.started) return@LaunchedEffect
         st.started = true
         launch {
             Engine.search(ctx, q,
-                onOffers = { list ->
-                    list.forEach { o -> val k = okey(o); if (st.offers.none { okey(it) == k }) st.offers.add(o) }
-                    list.minOfOrNull { it.price }?.let { Store.record(q.mode, q.from, q.to, q.date, it) }
-                },
+                onOffers = addOffers,
                 onState = { id, s -> st.states[id] = s })
             st.done = true
             Store.save()
@@ -134,7 +145,7 @@ fun ResultsScreen(q: Query) {
                     }
                 }
             }
-            item(key = "srcs") { SourceRow(st, srcF) { srcF = if (srcF == it) null else it } }
+            item(key = "srcs") { SourceRow(st, srcF, retry) { srcF = if (srcF == it) null else it } }
             if (st.tips.isNotEmpty()) item(key = "tips") { TipsCard(st.tips) }
             if (q.mode != Mode.HOTEL && st.offers.any { it.dep.isNotEmpty() }) item(key = "hours") { HourStrip(st.offers, hourF) { hourF = if (hourF == it) -1 else it } }
             if (q.mode == Mode.FLIGHT && (st.smartRunning || st.combos.isNotEmpty())) item(key = "smart") {
@@ -170,26 +181,27 @@ fun ResultsScreen(q: Query) {
                     Text("${shown.size} sonuç", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
                 }
             }
-            if (shown.isEmpty() && st.done) item { Empty(Icons.Outlined.SearchOff, "Kaynaklardan sonuç okunamadı.\nÜstteki kaynak çiplerine dokunup siteyi aç.") }
+            if (shown.isEmpty() && st.done) item { Empty(Icons.Outlined.SearchOff, "Kaynaklardan sonuç okunamadı.\nKaynak çipine dokunup tekrar dene.") }
             if (sort == 1 || sort == 3) {
                 shown.groupBy { hourOf(it) }.forEach { (h, list) ->
                     item(key = "h$h") {
                         Text(if (h < 0) "Saat bilinmiyor" else String.format("%02d:00 – %02d:59", h, h), style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, top = 6.dp).animateItem())
                     }
-                    items(list, key = { okey(it) }) { o -> OfferCard(o, q, Modifier.animateItem()) }
+                    items(list, key = { okey(it) }) { o -> OfferCard(o, q, Modifier.animateItem()) { detail = o } }
                 }
             } else items(shown, key = { okey(it) }) { o ->
-                OfferCard(o, q, Modifier.animateItem())
+                OfferCard(o, q, Modifier.animateItem()) { detail = o }
             }
             item { Spacer(Modifier.height(40.dp)) }
         }
     }
     if (alarm) AlarmDialog(q, best?.price ?: 0.0) { alarm = false }
+    detail?.let { o -> OfferSheet(o, q, st.offers.toList(), onAlarm = { detail = null; alarm = true }) { detail = null } }
 }
 
 @Composable
-fun SourceRow(st: ResultState, sel: String?, onSel: (String) -> Unit) {
+fun SourceRow(st: ResultState, sel: String?, onRetry: (String) -> Unit, onSel: (String) -> Unit) {
     val ids = st.states.keys.toList().sorted()
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(ids, key = { it }) { id ->
@@ -197,13 +209,13 @@ fun SourceRow(st: ResultState, sel: String?, onSel: (String) -> Unit) {
             val name = Sources.byId(id)?.name ?: when (id) { "avs-cal" -> "Aviasales önbellek"; "tp" -> "Travelpayouts"; "serp" -> "Google API"; "serph" -> "Google Hotels API"; else -> id }
             FilterChip(
                 selected = sel == id,
-                onClick = { if (s.state == 3) Sources.byId(id)?.let { src -> Nav.web(src.url(currentQuery(st) ?: return@let), src.name) } else onSel(id) },
+                onClick = { if (s.state == 3) onRetry(id) else onSel(id) },
                 label = { Text(if (s.state == 2) "$name · ${money(s.min)}" else name, maxLines = 1) },
                 leadingIcon = {
                     when (s.state) {
                         0, 1 -> CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                         2 -> Icon(Icons.Filled.CheckCircle, null, Modifier.size(16.dp))
-                        else -> Icon(Icons.Outlined.OpenInBrowser, null, Modifier.size(16.dp))
+                        else -> Icon(Icons.Filled.Replay, null, Modifier.size(16.dp))
                     }
                 },
                 modifier = Modifier.animateItem()
@@ -212,7 +224,6 @@ fun SourceRow(st: ResultState, sel: String?, onSel: (String) -> Unit) {
     }
 }
 
-private fun currentQuery(st: ResultState): Query? = (Nav.stack.lastOrNull() as? Screen.Results)?.q
 
 @Composable
 fun SmartCard(st: ResultState, q: Query, verifying: Combo?, onVerify: (Combo) -> Unit) {
@@ -246,7 +257,7 @@ fun SmartCard(st: ResultState, q: Query, verifying: Combo?, onVerify: (Combo) ->
                     c.legs.forEach { l ->
                         Row(
                             Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .clickable { Nav.web(l.url.ifEmpty { Sources.byId("gf")!!.url(q.copy(from = l.from, to = l.to, date = l.date, ret = "")) }, "${l.from} → ${l.to}") }
+                                .clickable { Nav.go(Screen.Results(q.copy(from = l.from, to = l.to, fromName = Places.get(l.from)?.city ?: l.from, toName = Places.get(l.to)?.city ?: l.to, date = l.date, ret = "", maxStops = 0, smart = false))) }
                                 .padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -282,36 +293,162 @@ fun SmartCard(st: ResultState, q: Query, verifying: Combo?, onVerify: (Combo) ->
 }
 
 @Composable
-fun OfferCard(o: Offer, q: Query, modifier: Modifier) {
-    Card2(modifier, onClick = { Nav.web(o.url, o.srcName) }) {
+fun LegLine(dep: String, arr: String, fa: String, ta: String, dur: String, stops: Int) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(dep, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        if (fa.isNotEmpty()) Text(" $fa", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Icons.Filled.ArrowRightAlt, null, Modifier.padding(horizontal = 4.dp).size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(arr.ifEmpty { "?" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        if (ta.isNotEmpty()) Text(" $ta", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(8.dp))
+        Text(listOfNotNull(dur.ifEmpty { null }, when (stops) { 0 -> "direkt"; -1 -> null; else -> "$stops aktarma" }).joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall, color = if (stops == 0) GOOD else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    }
+}
+
+@Composable
+fun OfferCard(o: Offer, q: Query, modifier: Modifier, onClick: () -> Unit) {
+    Card2(modifier, onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(42.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
-                Icon(modeIcon(q.mode), null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(20.dp))
+                Text(o.title.take(1).uppercase(), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(o.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (o.dep.isNotEmpty()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(o.dep, style = MaterialTheme.typography.titleMedium)
-                        Icon(Icons.Filled.ArrowRightAlt, null, Modifier.padding(horizontal = 4.dp).size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(o.arr.ifEmpty { "?" }, style = MaterialTheme.typography.titleMedium)
-                        if (o.dur.isNotEmpty()) Text("  ${o.dur}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                }
-                val meta = listOfNotNull(
-                    when (o.stops) { 0 -> "Direkt"; -1 -> null; else -> "${o.stops} aktarma" },
-                    o.sub.ifEmpty { null }
-                ).joinToString(" · ")
-                if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall, color = if (o.stops == 0) GOOD else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (o.sub.isNotEmpty()) Text(o.sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(money(o.total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                if (o.fee > 0) Text("+${money(o.fee)} ücret dahil", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(o.srcName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        if (o.dep.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            LegLine(o.dep, o.arr, o.fa, o.ta, o.dur, o.stops)
+            if (o.dep2.isNotEmpty()) LegLine(o.dep2, o.arr2, o.ta, o.fa, o.dur2, o.stops2)
+        }
+        val chips = listOfNotNull(o.bag.ifEmpty { null }, if (o.fee > 0) "+${money(o.fee)} ücret dahil" else null, if (o.cached) "önbellek" else null)
+        if (chips.isNotEmpty()) Text(chips.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+fun sameTrip(a: Offer, b: Offer): Boolean =
+    a.dep.isNotEmpty() && a.dep == b.dep && a.arr == b.arr && a.dep2 == b.dep2 &&
+        (a.title.equals(b.title, true) || a.title.contains(b.title, true) || b.title.contains(a.title, true))
+
+@Composable
+fun OfferSheet(o: Offer, q: Query, all: List<Offer>, onAlarm: () -> Unit, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val same = all.filter { it.src != o.src && sameTrip(o, it) }.distinctBy { it.src }.sortedBy { it.total }
+    val cheapest = (same + o).minByOrNull { it.total } ?: o
+    val st = Store.settings
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.background) {
+        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
+            item {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+                        Icon(modeIcon(q.mode), null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(o.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    if (o.sub.isNotEmpty()) Text(o.sub, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                    Text(money(o.total), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                    Text("${o.srcName} · ${q.adults} ${if (q.mode == Mode.HOTEL) "kişi" else "yolcu"}" + if (q.mode == Mode.HOTEL) " · ${q.ret.let { r -> java.time.temporal.ChronoUnit.DAYS.between(parseDate(q.date), parseDate(r)) }} gece" else "",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (o.dep.isNotEmpty()) item {
+                SectionLabel("Yolculuk")
+                Card2 {
+                    Text("${if (q.ret.isNotEmpty()) "Gidiş" else "Sefer"} · ${longDate(q.date)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LegLine(o.dep, o.arr, o.fa.ifEmpty { if (q.mode == Mode.FLIGHT) q.from else "" }, o.ta.ifEmpty { if (q.mode == Mode.FLIGHT) q.to else "" }, o.dur, o.stops)
+                    if (o.dep2.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text("Dönüş · ${longDate(q.ret)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        LegLine(o.dep2, o.arr2, o.ta.ifEmpty { q.to }, o.fa.ifEmpty { q.from }, o.dur2, o.stops2)
+                    }
+                }
+            }
+            item {
+                SectionLabel("Fiyat")
+                Card2 {
+                    PriceRow("Bilet", o.price)
+                    if (o.fee > 0) PriceRow("Hizmet bedeli / komisyon", o.fee)
+                    if (q.adults > 1) PriceRow("Kişi başı", o.total / q.adults)
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    PriceRow("Toplam", o.total, true)
+                    if (q.mode == Mode.FLIGHT) {
+                        val bagWarn = st.bag > 0 && o.bag == "Kabin"
+                        Text(
+                            if (bagWarn) "Tercihin ${BAGS[st.bag]} bagaj — bu fiyat sadece kabin, bagaj ek ücretli."
+                            else "Bagaj: ${o.bag.ifEmpty { "sitede belirtilecek" }} · Tercihin: ${BAGS[st.bag]}",
+                            style = MaterialTheme.typography.bodySmall, color = if (bagWarn) BAD else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                    }
+                    if (o.cached) Text("Bu önbellek fiyatı; satın alırken güncel fiyat değişebilir.", style = MaterialTheme.typography.bodySmall, color = BAD)
+                }
+            }
+            if (same.isNotEmpty()) item {
+                SectionLabel("Aynı yolculuk diğer sitelerde")
+                Card2 {
+                    (listOf(o) + same).sortedBy { it.total }.forEach { x ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(if (x == cheapest) Icons.Filled.Verified else Icons.Outlined.Storefront, null, Modifier.size(18.dp), tint = if (x == cheapest) GOOD else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.width(10.dp))
+                            Text(x.srcName, Modifier.weight(1f), fontWeight = if (x == o) FontWeight.SemiBold else FontWeight.Normal)
+                            Text(money(x.total), fontWeight = FontWeight.SemiBold, color = if (x == cheapest) GOOD else MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                    if (cheapest != o) Text("${cheapest.srcName} ${money(o.total - cheapest.total)} daha ucuz", color = GOOD, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            if (q.mode != Mode.HOTEL) item {
+                SectionLabel("Tercihlerin")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (q.mode == Mode.FLIGHT) {
+                        AssistChip({ Nav.go(Screen.SettingsS) }, { Text(SEATS[st.seat]) }, leadingIcon = { Icon(Icons.Filled.EventSeat, null, Modifier.size(16.dp)) })
+                        AssistChip({ Nav.go(Screen.SettingsS) }, { Text(MEALS[st.meal]) }, leadingIcon = { Icon(Icons.Filled.Restaurant, null, Modifier.size(16.dp)) })
+                        AssistChip({ Nav.go(Screen.SettingsS) }, { Text(BAGS[st.bag]) }, leadingIcon = { Icon(Icons.Filled.Luggage, null, Modifier.size(16.dp)) })
+                    } else {
+                        AssistChip({ Nav.go(Screen.SettingsS) }, { Text(BUS_SEATS[st.busSeat]) }, leadingIcon = { Icon(Icons.Filled.AirlineSeatReclineNormal, null, Modifier.size(16.dp)) })
+                        AssistChip({}, { Text(if (q.gender == "K") "Kadın yolcu" else "Erkek yolcu") }, leadingIcon = { Icon(if (q.gender == "K") Icons.Filled.Female else Icons.Filled.Male, null, Modifier.size(16.dp)) })
+                    }
+                    Store.defaultPax()?.let { p -> AssistChip({ Nav.go(Screen.Passengers) }, { Text("${p.first} ${p.last}") }, leadingIcon = { Icon(Icons.Filled.Person, null, Modifier.size(16.dp)) }) }
+                }
+            }
+            if (o.raw.isNotEmpty() && o.src != "gf") item {
+                SectionLabel("Sitede görünen")
+                Card2 { Text(o.raw, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            item {
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onAlarm, Modifier.weight(1f)) { Icon(Icons.Outlined.NotificationAdd, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Alarm") }
+                    OutlinedButton(onClick = {
+                        Store.tickets.add(Ticket(kind = q.mode, company = o.title, date = q.date, time = o.dep,
+                            from = if (q.mode == Mode.HOTEL) "" else o.fa.ifEmpty { q.fromName }, to = if (q.mode == Mode.HOTEL) q.toName else o.ta.ifEmpty { q.toName },
+                            note = "${o.srcName} ${money(o.total)} — taslak"))
+                        Store.save(); android.widget.Toast.makeText(ctx, "Biletlerime taslak eklendi", android.widget.Toast.LENGTH_SHORT).show()
+                    }, Modifier.weight(1f)) { Icon(Icons.Outlined.BookmarkAdd, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Kaydet") }
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = { onDismiss(); Nav.web(cheapest.url, "Satın al · ${cheapest.srcName}") }, Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(18.dp)) {
+                    Icon(Icons.Filled.ShoppingCart, null); Spacer(Modifier.width(8.dp))
+                    Text("Satın al · ${cheapest.srcName} ${money(cheapest.total)}", fontWeight = FontWeight.SemiBold)
+                }
+                Text("Ödeme adımı sitenin kendisinde; yolcu bilgilerin ve kodların tek dokunuşla doldurulur.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun PriceRow(label: String, v: Double, bold: Boolean = false) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Text(label, Modifier.weight(1f), color = if (bold) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)
+        Text(money(v), fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium)
     }
 }
 

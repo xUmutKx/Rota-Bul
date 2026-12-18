@@ -90,7 +90,8 @@ for(var i=0;i<els.length&&out.length<90;i++){var e=els[i];
  if(e.children.length>3)continue;var tag=e.tagName;if(tag=='SCRIPT'||tag=='STYLE'||tag=='OPTION')continue;
  var t=(e.innerText||'').trim();if(!t||t.length>32)continue;var m=t.match(re);if(!m)continue;
  if(e.closest&&e.closest('s,del,strike'))continue;var st=getComputedStyle(e);if(st&&st.textDecorationLine&&st.textDecorationLine.indexOf('line-through')>=0)continue;
- var c=e,cx='';for(var k=0;k<9&&c.parentElement;k++){c=c.parentElement;var it=(c.innerText||'');if(it.length>=90&&it.split('\n').length>=4){cx=it;break;}cx=it;}
+ var NT=__NT__;var c=e,cx='';for(var k=0;k<11&&c.parentElement;k++){var pc=c.parentElement;var it=(pc.innerText||'');if(it.length>1600)break;c=pc;cx=it;var nl=it.split('\n').length;
+  if(NT){var tm=it.match(/\b\d{1,2}:\d{2}\b/g);if(tm&&tm.length>=2&&nl>=4&&it.length>=60)break;}else if(it.length>=90&&nl>=4)break;}
  if(cx.length>800)cx=cx.substring(0,800);
  var pv=m[1]||m[2];var key=pv+'|'+cx.substring(0,90);if(seen[key])continue;seen[key]=1;
  var a=(c.tagName=='A'&&c.href)?c:c.querySelector('a[href]');
@@ -113,8 +114,10 @@ object Parse {
     }
 
     private val TIME = Regex("\\b([01]?\\d|2[0-3]):([0-5]\\d)\\b")
-    private val DUR = Regex("(\\d{1,2})\\s?(?:sa|saat|h|hr|s)\\.?\\s?(\\d{1,2})?\\s?(?:dk|m|min|d)?", RegexOption.IGNORE_CASE)
+    private val DUR = Regex("(\\d{1,2})\\s?(?:saat|sa|hr|h)\\b\\.?\\s?(?:(\\d{1,2})\\s?(?:dk|min|m)\\b\\.?)?", RegexOption.IGNORE_CASE)
     private val STOPS = Regex("(\\d)\\s?(?:aktarma|stop|durak|transfer)", RegexOption.IGNORE_CASE)
+    private val STOPALL = Regex("(?:direkt|aktarmasız|nonstop|direct)|(\\d)\\s?(?:aktarma|stops?|durak|transfer)")
+    private val IATA = Regex("\\b[A-Z]{3}\\b")
 
     fun generic(src: Source, json: String, mode: Mode, q: Query): List<Offer> {
         val arr = runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
@@ -135,22 +138,31 @@ object Parse {
             }
             if (mode == Mode.HOTEL && q.femaleDorm && !Regex("female|kadın|women|bayan", RegexOption.IGNORE_CASE).containsMatchIn(text)) continue
             val low = text.lowercase()
-            val stops = when {
-                mode != Mode.FLIGHT -> -1
-                low.contains("direkt") || low.contains("aktarmasız") || low.contains("nonstop") || low.contains("direct") -> 0
-                else -> STOPS.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: -1
-            }
-            if (mode == Mode.FLIGHT && stops > q.maxStops) continue
-            val dur = DUR.find(text)?.value?.takeIf { mode != Mode.HOTEL } ?: ""
+            val stopList = STOPALL.findAll(low).map { m -> if (m.groupValues[1].isNotEmpty()) m.groupValues[1].toInt() else 0 }.toList()
+            val stops = if (mode != Mode.FLIGHT) -1 else stopList.firstOrNull() ?: -1
+            val stops2 = if (mode == Mode.FLIGHT && q.ret.isNotEmpty()) stopList.getOrElse(1) { -1 } else -1
+            if (mode == Mode.FLIGHT && (stops > q.maxStops || stops2 > q.maxStops)) continue
+            val durs = DUR.findAll(text).map { it.value.trim() }.filter { it.any { c -> c.isLetter() } }.toList()
+            val codes = IATA.findAll(text).map { it.value }.filter { Places.get(it) != null }.toList()
+            val twoLegs = mode == Mode.FLIGHT && q.ret.isNotEmpty() && times.size >= 4
             val sub = when (mode) {
                 Mode.HOTEL -> lines.drop(1).filter { l -> !l.contains("₺") && !l.contains("TL") && l.length in 3..60 }.take(2).joinToString(" · ")
+                Mode.BUS -> lines.filter { l -> l.length in 3..50 && !TIME.containsMatchIn(l) && !l.contains("₺") && !l.contains("TL") && l != title }.take(2).joinToString(" · ")
+                else -> ""
+            }
+            val bag = when {
+                Regex("sadece kabin|kabin bagaj|cabin bag|carry-on only|bagaj hariç", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "Kabin"
+                Regex("bagaj dahil|\\d{2}\\s?kg|checked bag", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "Bagaj dahil"
                 else -> ""
             }
             val key = "${p.toInt()}|${times.firstOrNull()}|$title"
             if (!seen.add(key)) continue
             val href = o.optString("h")
-            out.add(Offer(src.id, src.name, p, Store.fee(src.id, p), title, sub, times.getOrElse(0) { "" }, times.getOrElse(1) { "" }, stops, dur,
-                if (href.startsWith("http")) href else src.url(q)))
+            out.add(Offer(src.id, src.name, p, Store.fee(src.id, p), title, sub, times.getOrElse(0) { "" }, times.getOrElse(1) { "" }, stops,
+                durs.getOrElse(0) { "" }, if (href.startsWith("http")) href else src.url(q),
+                fa = codes.getOrElse(0) { "" }, ta = codes.getOrElse(1) { "" },
+                dep2 = if (twoLegs) times[2] else "", arr2 = if (twoLegs) times[3] else "", dur2 = if (twoLegs) durs.getOrElse(1) { "" } else "",
+                stops2 = stops2, bag = bag, raw = lines.take(14).joinToString("\n")))
         }
         return out.sortedBy { it.price }.take(25)
     }

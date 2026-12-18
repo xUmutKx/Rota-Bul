@@ -117,20 +117,6 @@ fun SearchScreen(mode: Mode) {
             }
         }
         item { SearchCard(f, onPick = { picker = it }, onCal = { cal = true }) }
-        item {
-            val others = Sources.of(mode).filter { it.parser < 0 && Store.isOn(it) }
-            if (others.isNotEmpty() && f.valid()) {
-                Column(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Doğrudan aç", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                        others.forEach { s ->
-                            AssistChip(onClick = { Nav.web(s.url(f.query()), s.name) }, label = { Text(s.name) },
-                                leadingIcon = { Icon(Icons.Outlined.OpenInBrowser, null, Modifier.size(16.dp)) })
-                        }
-                    }
-                }
-            }
-        }
     }
     if (picker != 0) PlacePicker(mode, picker == 1 && mode != Mode.HOTEL, onDismiss = { picker = 0 }) { code, name ->
         if (picker == 1 && mode != Mode.HOTEL) { f.from = code; f.fromName = name } else { f.to = code; f.toName = name }

@@ -23,7 +23,7 @@ object Engine {
             val raw = WebEngine.scrape(ctx, url, WebEngine.GF_JS, timeout) ?: return emptyList()
             Parse.gfOffers(Parse.gf(raw, parseDate(q.date)?.year ?: LocalDate.now().year), q)
         } else {
-            val raw = WebEngine.scrape(ctx, url, WebEngine.GENERIC_JS, timeout) ?: return emptyList()
+            val raw = WebEngine.scrape(ctx, url, WebEngine.GENERIC_JS.replace("__NT__", if (q.mode == Mode.HOTEL) "0" else "1"), timeout) ?: return emptyList()
             Parse.generic(s, raw, q.mode, q)
         }
     }
