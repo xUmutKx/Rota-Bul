@@ -142,17 +142,20 @@ data class Settings(
     val theme: Int = 0, val accent: Int = 0xFFFFFFFF.toInt(), val dynamic: Boolean = false,
     val tpToken: String = "", val serpKey: String = "", val parallel: Int = 4, val timeout: Int = 18,
     val alarmHours: Int = 6, val mct: Int = 180, val detour: Double = 2.2, val overnight: Boolean = true,
-    val anim: Boolean = true, val inApp: Boolean = true
+    val anim: Boolean = true, val inApp: Boolean = true, val smartSrc: Boolean = true,
+    val seat: Int = 0, val meal: Int = 0, val bag: Int = 0, val busSeat: Int = 0
 ) {
     fun json() = JSONObject().apply {
         put("th", theme); put("ac", accent); put("dy", dynamic); put("tp", tpToken); put("sk", serpKey); put("pa", parallel)
         put("to", timeout); put("ah", alarmHours); put("mct", mct); put("de", detour); put("on", overnight); put("an", anim); put("ia", inApp)
+        put("ss", smartSrc); put("se", seat); put("me", meal); put("bg", bag); put("bs", busSeat)
     }
     companion object {
         fun of(o: JSONObject) = Settings(
             o.optInt("th", 0), o.optInt("ac", 0xFFFFFFFF.toInt()), o.optBoolean("dy"), o.optString("tp"), o.optString("sk"),
             o.optInt("pa", 4), o.optInt("to", 18), o.optInt("ah", 6), o.optInt("mct", 180), o.optDouble("de", 2.2),
-            o.optBoolean("on", true), o.optBoolean("an", true), o.optBoolean("ia", true)
+            o.optBoolean("on", true), o.optBoolean("an", true), o.optBoolean("ia", true), o.optBoolean("ss", true),
+            o.optInt("se"), o.optInt("me"), o.optInt("bg"), o.optInt("bs")
         )
     }
 }
@@ -177,6 +180,7 @@ object Store {
     val tickets = mutableStateListOf<Ticket>()
     val alarms = mutableStateListOf<Alarm>()
     val recents = mutableStateListOf<Query>()
+    val favs = mutableStateListOf<Query>()
     val accounts = mutableStateListOf<Account>()
     val sourceOn = mutableStateMapOf<String, Boolean>()
     val feeFix = mutableStateMapOf<String, Double>()
@@ -191,6 +195,7 @@ object Store {
         arr("tix").forEachObj { tickets.add(Ticket.of(it)) }
         arr("alarm").forEachObj { runCatching { alarms.add(Alarm.of(it)) } }
         arr("rec").forEachObj { recents.add(Query.of(it)) }
+        arr("fav").forEachObj { favs.add(Query.of(it)) }
         val acc = arr("acc"); val seen = HashSet<String>()
         acc.forEachObj { val a = Account.of(it); accounts.add(a); seen.add(a.id) }
         DEFAULT_ACCOUNTS.forEach { if (it.id !in seen) accounts.add(it) }
@@ -217,6 +222,7 @@ object Store {
             .putString("tix", list(tickets) { it.json() })
             .putString("alarm", list(alarms) { it.json() })
             .putString("rec", list(recents) { it.json() })
+            .putString("fav", list(favs) { it.json() })
             .putString("acc", list(accounts) { it.json() })
             .putString("set", settings.json().toString())
             .putString("src", JSONObject().apply { sourceOn.forEach { (k, v) -> put(k, v) } }.toString())
@@ -242,6 +248,9 @@ object Store {
         val old = history[k]
         if (old == null || price < old) history[k] = price
     }
+    fun favKey(q: Query) = "${q.mode.name}|${q.from}|${q.to}|${q.hostel}"
+    fun isFav(q: Query) = favs.any { favKey(it) == favKey(q) }
+    fun toggleFav(q: Query) { if (isFav(q)) favs.removeAll { favKey(it) == favKey(q) } else favs.add(0, q); save() }
     fun defaultPax(): Passenger? = passengers.firstOrNull { it.isDefault } ?: passengers.firstOrNull()
 }
 
@@ -261,3 +270,8 @@ fun compact(v: Double): String = when {
     v >= 1000 -> String.format(Locale.US, "%.1fb", v / 1000).replace(".0b", "b").replace('.', ',')
     else -> v.toInt().toString()
 }
+
+val SEATS = listOf("Fark etmez", "Cam kenarı", "Koridor", "Ön sıra", "Acil çıkış")
+val MEALS = listOf("Standart", "Vejetaryen", "Vegan", "Helal", "Glutensiz", "Yemek istemem")
+val BAGS = listOf("Sadece kabin", "15 kg", "20 kg", "23 kg")
+val BUS_SEATS = listOf("Fark etmez", "Tekli koltuk", "Cam kenarı", "Koridor", "Yanı boş", "Bayan yanı")

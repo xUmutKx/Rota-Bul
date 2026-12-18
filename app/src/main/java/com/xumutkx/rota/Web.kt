@@ -36,6 +36,7 @@ object Fill {
         val o = JSONObject().apply {
             put("fn", p.first); put("ln", p.last); put("em", p.email); put("ph", p.phone); put("tc", p.tc)
             put("pp", p.passport); put("pe", p.passportExp); put("bd", p.birth); put("ff", p.miles.ifEmpty { p.bolbol }); put("g", p.gender)
+            put("seat", Store.settings.seat); put("meal", Store.settings.meal)
         }
         return """(function(p){
 function iso(d){return d||'';}
@@ -60,6 +61,11 @@ var n=0;document.querySelectorAll('input,textarea').forEach(function(el){
 document.querySelectorAll('select').forEach(function(s){var k=((s.name||'')+' '+(s.id||'')).toLowerCase();
  if(/gender|cinsiyet|title|unvan/.test(k)){for(var i=0;i<s.options.length;i++){var t=(s.options[i].text+' '+s.options[i].value).toLowerCase();
  if((p.g=='K'&&/(kad[iı]n|female|bayan|mrs|ms|^f$)/.test(t))||(p.g!='K'&&/(erkek|male|bay$|^mr$|^m$|mr\b)/.test(t)&&!/female/.test(t))){s.selectedIndex=i;s.dispatchEvent(new Event('change',{bubbles:true}));n++;break;}}}});
+var MR=[null,/veget|vejet|vgml|avml/,/vegan|vgml/,/halal|helal|moml/,/gluten|glutensiz|gfml/,/(no meal|istemiyorum|yok)/][p.meal];
+var SR=[null,/(window|cam)/,/(aisle|koridor)/,/(front|[oö]n)/,/(exit|[cç][iı]k[iı][sş])/][p.seat];
+document.querySelectorAll('select').forEach(function(s){var k=((s.name||'')+' '+(s.id||'')).toLowerCase();var re=null;
+ if(MR&&/meal|yemek|food/.test(k))re=MR;else if(SR&&/seat|koltuk/.test(k))re=SR;if(!re)return;
+ for(var i=0;i<s.options.length;i++){if(re.test(s.options[i].text.toLowerCase())){s.selectedIndex=i;s.dispatchEvent(new Event('change',{bubbles:true}));n++;break;}}});
 return n;})(${o})"""
     }
 
@@ -132,6 +138,19 @@ fun WebScreen(url: String, title: String) {
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
                 )
                 AnimatedVisibility(progress in 1..99) { LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth()) }
+            }
+        }
+        ,
+        bottomBar = {
+            val st = Store.settings
+            val prefs = listOfNotNull(
+                if (st.seat > 0) Icons.Filled.EventSeat to SEATS[st.seat] else null,
+                if (st.meal > 0) Icons.Filled.Restaurant to MEALS[st.meal] else null,
+                Icons.Filled.Luggage to BAGS[st.bag],
+                if (st.busSeat > 0) Icons.Filled.AirlineSeatReclineNormal to BUS_SEATS[st.busSeat] else null
+            )
+            Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, androidx.compose.ui.Alignment.CenterHorizontally)) {
+                prefs.forEach { (ic, t) -> AssistChip({}, { Text(t, maxLines = 1) }, leadingIcon = { Icon(ic, null, Modifier.size(14.dp)) }) }
             }
         }
     ) { pad ->

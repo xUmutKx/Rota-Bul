@@ -85,10 +85,24 @@ fun SearchScreen(mode: Mode) {
                 Text(when (mode) { Mode.FLIGHT -> "Uçak bileti"; Mode.BUS -> "Otobüs bileti"; Mode.HOTEL -> "Otel & hostel" },
                     style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 Text(when (mode) {
-                    Mode.FLIGHT -> "${Sources.of(mode).count { it.parser >= 0 && Store.isOn(it) }} kaynak + akıllı ayrı bilet"
+                    Mode.FLIGHT -> if (Store.settings.smartSrc) "Rotaya göre akıllı kaynak + ayrı bilet" else "${Sources.of(mode).count { it.parser >= 0 && Store.isOn(it) }} kaynak + akıllı ayrı bilet"
                     Mode.BUS -> "Tüm firmalar, en ucuz sefer"
                     Mode.HOTEL -> "Otel, hostel, yatakhane"
                 }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        val favs = Store.favs.filter { it.mode == mode }
+        if (favs.isNotEmpty()) item {
+            Column(Modifier.fillMaxWidth()) {
+                Text("Kayıtlı rotalar", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+                    items(favs, key = { "f" + Store.favKey(it) }) { q ->
+                        ElevatedAssistChip(onClick = { f.load(q); startSearch(f.query()) },
+                            label = { Text(if (q.mode == Mode.HOTEL) q.toName else "${q.fromName} → ${q.toName}", maxLines = 1) },
+                            leadingIcon = { Icon(Icons.Filled.Star, null, Modifier.size(16.dp)) },
+                            modifier = Modifier.animateItem())
+                    }
+                }
             }
         }
         if (recents.isNotEmpty()) item {
@@ -240,7 +254,7 @@ fun DateBox(modifier: Modifier, label: String, date: String, onClick: () -> Unit
 fun PlacePicker(mode: Mode, isFrom: Boolean, onDismiss: () -> Unit, onPick: (String, String) -> Unit) {
     var q by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+        containerColor = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f).padding(horizontal = 16.dp)) {
             Text(if (mode == Mode.HOTEL) "Nerede kalacaksın?" else if (isFrom) "Nereden" else "Nereye",
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.CenterHorizontally))
@@ -290,7 +304,7 @@ fun CalendarSheet(f: Form, onDismiss: () -> Unit) {
     val (rf, rt) = if (phase == 1 && f.mode != Mode.HOTEL) f.to to f.from else f.from to f.to
     val route = "${f.mode.name}|$rf|$rt"
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+        containerColor = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
             Text(
                 when { !range -> "Tarih seç"; phase == 0 -> if (f.mode == Mode.HOTEL) "Giriş tarihi" else "Gidiş tarihi"; else -> if (f.mode == Mode.HOTEL) "Çıkış tarihi" else "Dönüş tarihi" },

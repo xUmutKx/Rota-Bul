@@ -129,6 +129,47 @@ object Sources {
     )
 
     fun of(mode: Mode) = all.filter { it.mode == mode }
+
+    private val ASIA = setOf("CN", "HK", "JP", "KR", "TH", "VN", "SG", "MY", "ID", "PH", "TW", "IN", "LK", "NP", "BD", "KZ", "UZ")
+    private val EU = setOf("NL", "GB", "FR", "DE", "AT", "CH", "BE", "IT", "ES", "PT", "GR", "BG", "RO", "HU", "CZ", "PL", "DK", "SE", "NO", "FI", "IE", "RS", "AL", "BA", "LT", "LV", "MT", "CY", "GE")
+
+    data class Pick(val ids: Set<String>, val notes: List<String>)
+
+    /** Route-aware source choice: which sites are actually cheapest for this kind of trip. */
+    fun smart(q: Query): Pick {
+        val ids = LinkedHashSet<String>(); val notes = ArrayList<String>()
+        when (q.mode) {
+            Mode.FLIGHT -> {
+                val o = Places.get(q.from); val d = Places.get(q.to)
+                val oc = o?.country ?: ""; val dc = d?.country ?: ""
+                val tr = setOf("TR", "CY")
+                ids += "gf"
+                if (oc in tr && dc in tr) {
+                    ids += listOf("enuygun", "obiletf", "pgs")
+                    notes += "Yurt içi: Enuygun, Obilet ve Pegasus tarandı; AJet ve THY Google Flights içinde"
+                } else {
+                    ids += listOf("sky", "kayak", "momondo")
+                    if (oc in tr || dc in tr) { ids += listOf("pgs", "enuygun"); notes += "Türkiye çıkışlı: Pegasus ve Enuygun eklendi" }
+                    if (oc in ASIA || dc in ASIA) { ids += listOf("trip", "kiwi"); notes += "Asya rotası: Trip.com Çin/Asya havayollarında (China Southern, Air China…) genelde en ucuz" }
+                    if ((oc in EU || oc in tr) && (dc in EU || dc in tr)) { ids += listOf("wizz", "ryan"); notes += "Avrupa: Wizz Air ve Ryanair kontrol edildi" }
+                    if (o != null && d != null && Places.km(o, d) > 4000) { ids += "kiwi"; notes += "Uzun mesafe: Kiwi farklı firmalarla aktarma kurar" }
+                }
+            }
+            Mode.BUS -> { ids += listOf("obilet", "enuygunb", "turnab"); notes += "Tüm otobüs firmaları Obilet/Enuygun/Turna üzerinden" }
+            Mode.HOTEL -> {
+                if (q.hostel || q.femaleDorm) { ids += listOf("hostelworld", "booking", "ghotel"); notes += "Hostel: Hostelworld + Booking hostel filtresi" }
+                else ids += listOf("booking", "ghotel", "hotelscom", "kayakh")
+                val c = Places.all.firstOrNull { Places.norm(it.city) == Places.norm(q.toName) }
+                if (c != null && c.country in ASIA) { ids += "agoda"; notes += "Asya: Agoda genelde en ucuz" }
+            }
+        }
+        return Pick(ids, notes)
+    }
+
+    fun active(q: Query): List<Source> {
+        val pick = if (Store.settings.smartSrc) smart(q).ids else emptySet()
+        return of(q.mode).filter { s -> s.parser >= 0 && (if (Store.settings.smartSrc) s.id in pick || Store.sourceOn[s.id] == true else Store.isOn(s)) }
+    }
     fun byId(id: String) = all.firstOrNull { it.id == id }
 }
 

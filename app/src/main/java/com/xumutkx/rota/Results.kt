@@ -37,6 +37,7 @@ class ResultState {
     var smartMsg by mutableStateOf("")
     var smartRunning by mutableStateOf(false)
     var done by mutableStateOf(false)
+    val tips = mutableStateListOf<Tip>()
     var started = false
 }
 
@@ -49,7 +50,9 @@ fun ResultsScreen(q: Query) {
     val ctx = LocalContext.current
     val st = remember(q.key()) { ResultCache.map.getOrPut(q.key()) { ResultState() } }
     val scope = rememberCoroutineScope()
-    var sort by remember { mutableIntStateOf(0) } // 0 price 1 dep 2 total-with-fee
+    var sort by remember { mutableIntStateOf(0) } // 0 price 1 time asc 2 total-with-fee 3 time desc
+    var hourF by remember { mutableIntStateOf(-1) }
+    var airF by remember { mutableStateOf<String?>(null) }
     var stopF by remember { mutableIntStateOf(-1) }
     var srcF by remember { mutableStateOf<String?>(null) }
     var alarm by remember { mutableStateOf(false) }
@@ -68,6 +71,7 @@ fun ResultsScreen(q: Query) {
             st.done = true
             Store.save()
         }
+        launch { val t = runCatching { Suggest.build(q) }.getOrDefault(emptyList()); st.tips.addAll(t) }
         if (q.mode == Mode.FLIGHT && q.smart && q.maxStops > 0 && q.ret.isEmpty()) launch {
             st.smartRunning = true
             val c = runCatching { Smart.find(q) { st.smartMsg = it } }.getOrDefault(emptyList())
@@ -78,7 +82,10 @@ fun ResultsScreen(q: Query) {
     val shown = st.offers
         .filter { stopF < 0 || it.stops == stopF || (stopF == 2 && it.stops >= 2) }
         .filter { srcF == null || it.src == srcF }
-        .let { l -> when (sort) { 1 -> l.sortedBy { it.dep.ifEmpty { "99" } }; 2 -> l.sortedBy { it.total }; else -> l.sortedBy { it.price } } }
+        .filter { hourF < 0 || hourOf(it) == hourF }
+        .filter { airF == null || it.title == airF }
+        .let { l -> when (sort) { 1 -> l.sortedBy { it.dep.ifEmpty { "99" } }; 3 -> l.sortedByDescending { it.dep.ifEmpty { "" } }; 2 -> l.sortedBy { it.total }; else -> l.sortedBy { it.price } } }
+    val airlines = st.offers.map { it.title }.filter { it.isNotEmpty() && it != "—" }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }.take(12)
     val best = st.offers.minByOrNull { it.total }
     val loading = st.states.values.count { it.state <= 1 }
     val total = st.states.size
@@ -88,6 +95,8 @@ fun ResultsScreen(q: Query) {
         topBar = {
             Column {
                 TopTitle(if (q.mode == Mode.HOTEL) q.toName else "${q.fromName} → ${q.toName}") {
+                    val fav = Store.isFav(q)
+                    IconButton(onClick = { Store.toggleFav(q) }) { Icon(if (fav) Icons.Filled.Star else Icons.Outlined.StarOutline, "Rotayı kaydet") }
                     IconButton(onClick = { alarm = true }) { Icon(Icons.Outlined.NotificationAdd, "Fiyat alarmı") }
                     IconButton(onClick = {
                         ResultCache.map.remove(q.key()); Nav.back(); Nav.go(Screen.Results(q))
@@ -126,6 +135,8 @@ fun ResultsScreen(q: Query) {
                 }
             }
             item(key = "srcs") { SourceRow(st, srcF) { srcF = if (srcF == it) null else it } }
+            if (st.tips.isNotEmpty()) item(key = "tips") { TipsCard(st.tips) }
+            if (q.mode != Mode.HOTEL && st.offers.any { it.dep.isNotEmpty() }) item(key = "hours") { HourStrip(st.offers, hourF) { hourF = if (hourF == it) -1 else it } }
             if (q.mode == Mode.FLIGHT && (st.smartRunning || st.combos.isNotEmpty())) item(key = "smart") {
                 SmartCard(st, q, verifying) { c ->
                     verifying = c
@@ -142,18 +153,33 @@ fun ResultsScreen(q: Query) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item { FilterChip(sort == 0, { sort = 0 }, { Text("Fiyat") }, leadingIcon = { Icon(Icons.Filled.Sell, null, Modifier.size(16.dp)) }) }
                         item { FilterChip(sort == 2, { sort = 2 }, { Text("Ücretlerle") }, leadingIcon = { Icon(Icons.Filled.Calculate, null, Modifier.size(16.dp)) }) }
-                        if (q.mode != Mode.HOTEL) item { FilterChip(sort == 1, { sort = 1 }, { Text("Saat") }, leadingIcon = { Icon(Icons.Filled.Schedule, null, Modifier.size(16.dp)) }) }
+                        if (q.mode != Mode.HOTEL) item { FilterChip(sort == 1, { sort = 1 }, { Text("Erken → geç") }, leadingIcon = { Icon(Icons.Filled.Schedule, null, Modifier.size(16.dp)) }) }
+                        if (q.mode != Mode.HOTEL) item { FilterChip(sort == 3, { sort = 3 }, { Text("Geç → erken") }, leadingIcon = { Icon(Icons.Filled.History, null, Modifier.size(16.dp)) }) }
                         if (q.mode == Mode.FLIGHT) {
                             item { FilterChip(stopF == 0, { stopF = if (stopF == 0) -1 else 0 }, { Text("Direkt") }) }
                             item { FilterChip(stopF == 1, { stopF = if (stopF == 1) -1 else 1 }, { Text("1 aktarma") }) }
                             item { FilterChip(stopF == 2, { stopF = if (stopF == 2) -1 else 2 }, { Text("2+") }) }
                         }
                     }
+                    if (airlines.size > 1) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        items(airlines, key = { "a$it" }) { a ->
+                            FilterChip(airF == a, { airF = if (airF == a) null else a }, { Text(a, maxLines = 1) },
+                                leadingIcon = { Icon(modeIcon(q.mode), null, Modifier.size(14.dp)) })
+                        }
+                    }
                     Text("${shown.size} sonuç", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
                 }
             }
             if (shown.isEmpty() && st.done) item { Empty(Icons.Outlined.SearchOff, "Kaynaklardan sonuç okunamadı.\nÜstteki kaynak çiplerine dokunup siteyi aç.") }
-            items(shown, key = { okey(it) }) { o ->
+            if (sort == 1 || sort == 3) {
+                shown.groupBy { hourOf(it) }.forEach { (h, list) ->
+                    item(key = "h$h") {
+                        Text(if (h < 0) "Saat bilinmiyor" else String.format("%02d:00 – %02d:59", h, h), style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, top = 6.dp).animateItem())
+                    }
+                    items(list, key = { okey(it) }) { o -> OfferCard(o, q, Modifier.animateItem()) }
+                }
+            } else items(shown, key = { okey(it) }) { o ->
                 OfferCard(o, q, Modifier.animateItem())
             }
             item { Spacer(Modifier.height(40.dp)) }
@@ -321,4 +347,60 @@ fun AlarmDialog(q: Query, current: Double, onDismiss: () -> Unit) {
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } }
     )
+}
+
+fun hourOf(o: Offer): Int = o.dep.substringBefore(':').toIntOrNull() ?: -1
+
+@Composable
+fun TipsCard(tips: List<Tip>) {
+    Card2(Modifier.animateContentSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.AutoAwesome, null); Spacer(Modifier.width(10.dp))
+            Text("Akıllı öneriler", fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(6.dp))
+        tips.forEach { t ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).let { m -> if (t.q != null) m.clickable { Nav.go(Screen.Results(t.q)) } else m }.padding(vertical = 8.dp, horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(when (t.kind) { 0 -> Icons.Outlined.EventAvailable; 1 -> Icons.Outlined.LocalAirport; 2 -> Icons.Outlined.NearMe; else -> Icons.Outlined.Lightbulb }, null,
+                    Modifier.size(18.dp), tint = if (t.q != null) GOOD else MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(10.dp))
+                Text(t.text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                if (t.price > 0) Text(money(t.price), fontWeight = FontWeight.SemiBold, color = GOOD)
+                if (t.q != null) Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+fun HourStrip(offers: List<Offer>, sel: Int, onSel: (Int) -> Unit) {
+    val byH = offers.filter { hourOf(it) >= 0 }.groupBy { hourOf(it) }.mapValues { e -> e.value.minOf { it.total } }
+    if (byH.isEmpty()) return
+    val mn = byH.values.min(); val mx = byH.values.max(); val r = (mx - mn).takeIf { it > 0 } ?: 1.0
+    Column {
+        Text("Saat saat en ucuz", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items((0..23).filter { byH.containsKey(it) }, key = { "hr$it" }) { h ->
+                val p = byH[h]!!
+                val frac = (0.25 + 0.75 * (1 - (p - mn) / r)).toFloat()
+                val col = when { p <= mn + r * 0.33 -> GOOD; p >= mn + r * 0.66 -> BAD; else -> MaterialTheme.colorScheme.onSurfaceVariant }
+                val hgt by animateFloatAsState(frac, label = "bar")
+                Column(
+                    Modifier.width(52.dp).clip(RoundedCornerShape(14.dp))
+                        .background(if (sel == h) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)
+                        .clickable { onSel(h) }.padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(compact(p), fontSize = 10.sp, color = col, maxLines = 1)
+                    Box(Modifier.height(48.dp), contentAlignment = Alignment.BottomCenter) {
+                        Box(Modifier.width(10.dp).fillMaxHeight(hgt).clip(RoundedCornerShape(5.dp)).background(col))
+                    }
+                    Text(String.format("%02d", h), style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
 }

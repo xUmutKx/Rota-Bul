@@ -188,13 +188,19 @@ AKL|Auckland|Auckland|NZ|-37.008|174.792
         return 2 * r * asin(sqrt(h))
     }
 
-    val busCities: List<Pair<String, String>> by lazy {
-        ("İstanbul,Ankara,İzmir,Bursa,Antalya,Adana,Konya,Gaziantep,Kayseri,Eskişehir,Samsun,Trabzon,Mersin,Diyarbakır," +
-            "Erzurum,Denizli,Muğla,Bodrum,Fethiye,Marmaris,Alanya,Kuşadası,Çanakkale,Edirne,Tekirdağ,Balıkesir,Sakarya,Kocaeli," +
-            "Bolu,Düzce,Zonguldak,Bartın,Karabük,Kastamonu,Sinop,Ordu,Giresun,Rize,Artvin,Sivas,Tokat,Amasya,Çorum,Yozgat," +
-            "Kırıkkale,Aksaray,Nevşehir,Niğde,Karaman,Malatya,Elazığ,Van,Ağrı,Kars,Batman,Mardin,Şanlıurfa,Hatay,Kahramanmaraş," +
-            "Osmaniye,Aydın,Manisa,Uşak,Kütahya,Afyonkarahisar,Isparta,Burdur,Bilecik,Yalova,Erzincan,Muş,Bitlis,Siirt,Adıyaman")
-            .split(',').map { it to slug(it) }
+    private const val BUS = "İstanbul|41.01|28.98,Ankara|39.93|32.86,İzmir|38.42|27.14,Bursa|40.19|29.06,Antalya|36.90|30.70,Adana|37.00|35.32,Konya|37.87|32.48,Gaziantep|37.07|37.38,Kayseri|38.73|35.49,Eskişehir|39.78|30.52,Samsun|41.29|36.33,Trabzon|41.00|39.72,Mersin|36.80|34.63,Diyarbakır|37.91|40.24,Erzurum|39.90|41.27,Denizli|37.78|29.09,Muğla|37.22|28.36,Bodrum|37.03|27.43,Fethiye|36.62|29.12,Marmaris|36.85|28.27,Alanya|36.54|32.00,Kuşadası|37.86|27.26,Çanakkale|40.15|26.41,Edirne|41.68|26.56,Tekirdağ|40.98|27.51,Balıkesir|39.65|27.88,Sakarya|40.78|30.40,Kocaeli|40.77|29.92,Bolu|40.74|31.61,Düzce|40.84|31.16,Zonguldak|41.45|31.79,Bartın|41.64|32.34,Karabük|41.20|32.62,Kastamonu|41.38|33.78,Sinop|42.03|35.15,Ordu|40.98|37.88,Giresun|40.91|38.39,Rize|41.02|40.52,Artvin|41.18|41.82,Sivas|39.75|37.02,Tokat|40.31|36.55,Amasya|40.65|35.83,Çorum|40.55|34.95,Yozgat|39.82|34.81,Kırıkkale|39.85|33.51,Aksaray|38.37|34.03,Nevşehir|38.62|34.71,Niğde|37.97|34.68,Karaman|37.18|33.22,Malatya|38.35|38.31,Elazığ|38.67|39.22,Van|38.50|43.38,Ağrı|39.72|43.05,Kars|40.60|43.10,Batman|37.88|41.13,Mardin|37.31|40.74,Şanlıurfa|37.16|38.79,Hatay|36.20|36.16,Kahramanmaraş|37.58|36.94,Osmaniye|37.07|36.25,Aydın|37.85|27.84,Manisa|38.61|27.43,Uşak|38.68|29.41,Kütahya|39.42|29.98,Afyonkarahisar|38.76|30.54,Isparta|37.76|30.55,Burdur|37.72|30.29,Bilecik|40.14|29.98,Yalova|40.65|29.27,Erzincan|39.75|39.49,Muş|38.75|41.49,Bitlis|38.40|42.11,Siirt|37.93|41.94,Adıyaman|37.76|38.28"
+    val busData: List<Place> by lazy {
+        BUS.split(',').map { e -> val p = e.split('|'); Place(slug(p[0]), p[0], p[0], "TR", p[1].toDouble(), p[2].toDouble()) }
+    }
+    val busCities: List<Pair<String, String>> by lazy { busData.map { it.city to it.code } }
+    fun busPlace(slug: String) = busData.firstOrNull { it.code == slug }
+
+    /** nearby alternatives (yan şehirler / yakın havalimanları) */
+    fun nearby(code: String, mode: Mode, maxKm: Double): List<Pair<Place, Int>> {
+        val pool = if (mode == Mode.FLIGHT) all else busData
+        val c = (if (mode == Mode.FLIGHT) get(code) else busPlace(code)) ?: return emptyList()
+        return pool.filter { it.code != c.code && (mode != Mode.FLIGHT || it.metro != c.metro || true) }
+            .map { it to km(c, it).toInt() }.filter { it.second in 1..maxKm.toInt() }.sortedBy { it.second }.take(6)
     }
 
     fun norm(s: String): String = s.lowercase()

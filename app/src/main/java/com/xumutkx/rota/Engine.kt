@@ -31,7 +31,7 @@ object Engine {
     /** Runs every enabled source in parallel; streams results. */
     suspend fun search(ctx: Context, q: Query, onOffers: (List<Offer>) -> Unit, onState: (String, SrcState) -> Unit) = coroutineScope {
         val sem = Semaphore(Store.settings.parallel.coerceIn(1, 8))
-        val list = Sources.of(q.mode).filter { it.parser >= 0 && Store.isOn(it) }
+        val list = Sources.active(q)
         list.forEach { onState(it.id, SrcState(0)) }
         if (q.mode == Mode.FLIGHT) {
             launch {
@@ -82,7 +82,7 @@ object Engine {
             if (best == null) take(Api.calendar(q.from, q.to, q.date).filter { it.date == q.date }.minOfOrNull { it.price })
         } else {
             if (q.mode == Mode.HOTEL) take(Api.serpHotels(q).minOfOrNull { it.price })
-            for (s in Sources.of(q.mode).filter { it.parser >= 0 && Store.isOn(it) }.take(2)) {
+            for (s in Sources.active(q).take(2)) {
                 take(runCatching { scrapeSource(ctx, s, q) }.getOrDefault(emptyList()).minOfOrNull { it.price })
             }
         }
@@ -224,5 +224,60 @@ object Smart {
             val l = legsLive[i]
             Leg(l.first.from, l.first.to, f.dep!!.toLocalDate().toString(), f.price, f.dep.format(hm), f.arr!!.format(hm), f.airline, Sources.byId("gf")!!.url(l.second.copy(date = f.dep.toLocalDate().toString())), true)
         }, c.direct)
+    }
+}
+
+// ------------------------------------------------------------------
+// Akıllı öneriler: esnek tarih, yakın havalimanı, yan şehir, kaynak notları
+// ------------------------------------------------------------------
+
+data class Tip(val kind: Int, val text: String, val price: Double, val q: Query?)
+
+object Suggest {
+    private fun shiftRet(q: Query, days: Long) = if (q.ret.isEmpty()) "" else parseDate(q.ret)?.plusDays(days)?.toString() ?: q.ret
+
+    suspend fun build(q: Query): List<Tip> = coroutineScope {
+        val out = ArrayList<Tip>()
+        Sources.smart(q).notes.forEach { out.add(Tip(3, it, 0.0, null)) }
+        val d0 = parseDate(q.date) ?: return@coroutineScope out
+        val today = LocalDate.now()
+        if (q.mode == Mode.FLIGHT) {
+            val cal = async { Api.calendar(q.from, q.to, q.date) }
+            val alts = (Places.nearby(q.from, Mode.FLIGHT, 380.0).map { Triple(it.first, it.second, true) } +
+                Places.nearby(q.to, Mode.FLIGHT, 380.0).map { Triple(it.first, it.second, false) })
+                .filter { (p, _, isFrom) -> p.code != (if (isFrom) q.to else q.from) }
+            val altPrices = alts.map { (p, km, isFrom) ->
+                async {
+                    val o = if (isFrom) p.code else q.from; val d = if (isFrom) q.to else p.code
+                    val c = Api.calendar(o, d, q.date).firstOrNull { it.date == q.date && it.changes <= q.maxStops }
+                    if (c == null) null else Tip(1, "${p.city} ${p.code} ${if (isFrom) "kalkışlı" else "inişli"} · $km km", c.price,
+                        if (isFrom) q.copy(from = p.code, fromName = p.city) else q.copy(to = p.code, toName = p.city))
+                }
+            }
+            val c = cal.await()
+            val base = c.firstOrNull { it.date == q.date && it.changes <= q.maxStops }?.price
+            c.filter { x ->
+                val d = parseDate(x.date)
+                d != null && !d.isBefore(today) && d != d0 && Math.abs(java.time.temporal.ChronoUnit.DAYS.between(d0, d)) <= 3 && x.changes <= q.maxStops
+            }.minByOrNull { it.price }?.let { x ->
+                if (base == null || x.price < base * 0.93) {
+                    val delta = java.time.temporal.ChronoUnit.DAYS.between(d0, parseDate(x.date))
+                    out.add(0, Tip(0, "${longDate(x.date)} gidersen" + (if (base != null) " · ${money(base - x.price)} ucuz" else ""), x.price,
+                        q.copy(date = x.date, ret = shiftRet(q, delta))))
+                }
+            }
+            altPrices.awaitAll().filterNotNull().filter { base == null || it.price < base * 0.92 }.sortedBy { it.price }.take(3).forEach { out.add(it) }
+        }
+        if (q.mode == Mode.BUS) {
+            Places.nearby(q.from, Mode.BUS, 170.0).take(3).forEach { (p, km) ->
+                out.add(Tip(2, "${p.city}'dan kalk · $km km", 0.0, q.copy(from = p.code, fromName = p.city)))
+            }
+            Places.nearby(q.to, Mode.BUS, 170.0).take(3).forEach { (p, km) ->
+                out.add(Tip(2, "${p.city}'ya git · $km km", 0.0, q.copy(to = p.code, toName = p.city)))
+            }
+            if (d0.dayOfWeek.value >= 5) out.add(Tip(0, "Hafta içi seferler genelde daha ucuz", 0.0, q.copy(date = d0.plusDays((8 - d0.dayOfWeek.value).toLong()).toString())))
+        }
+        if (q.mode == Mode.HOTEL && !q.hostel) out.add(Tip(3, "Hostel yatakhaneleri çok daha ucuz olabilir", 0.0, q.copy(hostel = true)))
+        out
     }
 }

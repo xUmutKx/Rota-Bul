@@ -406,22 +406,30 @@ fun AccountsScreen() {
                 Text("Hesabına uygulama içinde bir kez giriş yap; oturum saklanır. Arama sonucundan siteye geçince öğrenci/üye fiyatın görünür, kodları tek dokunuşla uygularsın.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(8.dp))
             }
-            items(Store.accounts.toList(), key = { it.id }) { a ->
-                Card2(Modifier.animateItem()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
-                            Text(a.name.take(1), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(a.name, fontWeight = FontWeight.SemiBold)
-                            val n = a.codes.split(',', '\n').count { it.isNotBlank() }
-                            Text(listOfNotNull(if (a.student) "Öğrenci" else null, a.member.ifEmpty { null }, if (n > 0) "$n kod" else null).joinToString(" · ").ifEmpty { "Ayar yok" },
+            items(Store.accounts.toList().chunked(2), key = { it.first().id }) { row ->
+                Row(Modifier.fillMaxWidth().animateItem(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { a ->
+                        val n = a.codes.split(',', '\n').count { it.isNotBlank() }
+                        Column(
+                            Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp))
+                                .clickable { Nav.web(a.url, a.name) }.padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box {
+                                Box(Modifier.size(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+                                    Text(a.name.take(1), fontWeight = FontWeight.Bold, fontSize = 22.sp, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                }
+                                if (a.student) Icon(Icons.Filled.School, null, Modifier.size(18.dp).align(Alignment.BottomEnd).clip(CircleShape).background(MaterialTheme.colorScheme.primary).padding(2.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(a.name, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(listOfNotNull(if (a.student) "Öğrenci" else null, if (n > 0) "$n kod" else null).joinToString(" · ").ifEmpty { "Giriş yap" },
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = { edit = a }) { Icon(Icons.Outlined.Tune, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Ayarla") }
                         }
-                        IconButton(onClick = { edit = a }) { Icon(Icons.Outlined.Edit, "Düzenle") }
-                        FilledTonalButton(onClick = { Nav.web(a.url, a.name) }) { Icon(Icons.Filled.Login, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Aç") }
                     }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
             item {
@@ -572,9 +580,21 @@ fun SettingsScreen() {
                     Toggle(Icons.Outlined.Bedtime, "Gece aktarması", "Ertesi gün devam eden bağlantılar", s.overnight) { Store.set(s.copy(overnight = it)) }
                 }
             }
+            item { SectionLabel("Yolculuk tercihleri") }
+            item {
+                Card2 {
+                    PrefRow(Icons.Outlined.EventSeat, "Uçak koltuğu", SEATS, s.seat) { Store.set(Store.settings.copy(seat = it)) }
+                    PrefRow(Icons.Outlined.Restaurant, "Yemek", MEALS, s.meal) { Store.set(Store.settings.copy(meal = it)) }
+                    PrefRow(Icons.Outlined.Luggage, "Bagaj", BAGS, s.bag) { Store.set(Store.settings.copy(bag = it)) }
+                    PrefRow(Icons.Outlined.AirlineSeatReclineNormal, "Otobüs koltuğu", BUS_SEATS, s.busSeat) { Store.set(Store.settings.copy(busSeat = it)) }
+                    Text("Sitelerde 'Yolcu doldur' bu tercihleri de seçmeye çalışır; ödeme ekranında hatırlatma çubuğunda görünür.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                }
+            }
             item { SectionLabel("Arama") }
             item {
                 Card2 {
+                    Toggle(Icons.Outlined.AutoAwesome, "Akıllı kaynak seçimi", "Rotaya göre en ucuz siteleri seçer (yurt içi, Asya, Avrupa…)", s.smartSrc) { Store.set(s.copy(smartSrc = it)) }
                     Text("Paralel kaynak: ${s.parallel}", style = MaterialTheme.typography.bodyMedium)
                     Slider(s.parallel.toFloat(), { Store.set(s.copy(parallel = it.toInt())) }, valueRange = 1f..8f, steps = 6)
                     Text("Kaynak başına süre: ${s.timeout} sn", style = MaterialTheme.typography.bodyMedium)
@@ -602,6 +622,19 @@ fun SettingsScreen() {
                 }
             }
             item { Spacer(Modifier.height(40.dp)) }
+        }
+    }
+}
+
+@Composable
+fun PrefRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, opts: List<String>, sel: Int, onSel: (Int) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.width(8.dp))
+            Text(title, fontWeight = FontWeight.Medium)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+            opts.forEachIndexed { i, o -> FilterChip(sel == i, { onSel(i) }, { Text(o) }) }
         }
     }
 }
