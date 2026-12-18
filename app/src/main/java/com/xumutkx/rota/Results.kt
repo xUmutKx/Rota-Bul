@@ -163,6 +163,14 @@ fun ResultsScreen(q: Query) {
                     }
                 }
             }
+            if (q.mode == Mode.HOTEL && st.offers.isNotEmpty()) item(key = "minimap") {
+                Box(Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(22.dp))) {
+                    HotelMap(st.offers.toList(), q, Modifier.fillMaxSize(), compact = true) { detail = it }
+                    SmallFloatingActionButton({ mapView = true }, Modifier.align(Alignment.BottomEnd).padding(10.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                        Icon(Icons.Filled.Fullscreen, "Tam ekran harita")
+                    }
+                }
+            }
             item(key = "srcs") { SourceRow(st, srcF, retry) { srcF = if (srcF == it) null else it } }
             if (st.tips.isNotEmpty()) item(key = "tips") { TipsCard(st.tips) }
             if (q.mode != Mode.HOTEL && st.offers.any { it.dep.isNotEmpty() }) item(key = "hours") { HourStrip(st.offers, hourF) { hourF = if (hourF == it) -1 else it } }
@@ -331,7 +339,8 @@ fun LegLine(dep: String, arr: String, fa: String, ta: String, dur: String, stops
 fun OfferCard(o: Offer, q: Query, modifier: Modifier, onClick: () -> Unit) {
     Card2(modifier, onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(42.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+            if (o.img.isNotEmpty()) NetImage(o.img, Modifier.size(64.dp).clip(RoundedCornerShape(14.dp))) { Icon(modeIcon(q.mode), null) }
+            else Box(Modifier.size(42.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
                 Text(o.title.take(1).uppercase(), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
             }
             Spacer(Modifier.width(12.dp))
@@ -369,7 +378,8 @@ fun OfferSheet(o: Offer, q: Query, all: List<Offer>, onAlarm: () -> Unit, onDism
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
             item {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+                    if (o.img.isNotEmpty()) NetImage(o.img, Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(22.dp))) { Icon(modeIcon(q.mode), null) }
+                    else Box(Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
                         Icon(modeIcon(q.mode), null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
                     }
                     Spacer(Modifier.height(8.dp))

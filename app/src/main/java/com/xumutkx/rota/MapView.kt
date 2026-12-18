@@ -80,9 +80,9 @@ private const val TS = 256.0
 
 /** OSM tiles → AMOLED: invert + desaturate + darken. */
 private val DARK = androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(floatArrayOf(
-    -0.28f, -0.55f, -0.10f, 0f, 235f,
-    -0.28f, -0.55f, -0.10f, 0f, 238f,
-    -0.28f, -0.55f, -0.10f, 0f, 245f,
+    -0.33f, -0.62f, -0.12f, 0f, 255f,
+    -0.33f, -0.62f, -0.12f, 0f, 258f,
+    -0.33f, -0.62f, -0.12f, 0f, 268f,
     0f, 0f, 0f, 1f, 0f)))
 fun lonToX(lon: Double, z: Double) = (lon + 180.0) / 360.0 * TS * 2.0.pow(z)
 fun latToY(lat: Double, z: Double): Double { val r = Math.toRadians(lat); return (1 - ln(tan(r) + 1 / Math.cos(r)) / PI) / 2 * TS * 2.0.pow(z) }
@@ -119,12 +119,12 @@ class MapState(lat: Double, lon: Double, zoom: Double) {
 data class Pin(val lat: Double, val lon: Double, val label: String, val id: String, val hot: Boolean = false)
 
 @Composable
-fun MapView(st: MapState, pins: List<Pin>, modifier: Modifier = Modifier, onTap: ((Double, Double) -> Unit)? = null, onPin: ((Pin) -> Unit)? = null) {
+fun MapView(st: MapState, pins: List<Pin>, modifier: Modifier = Modifier, onTap: ((Double, Double) -> Unit)? = null, onPin: ((Pin) -> Unit)? = null, showZoom: Boolean = true) {
     val scope = rememberCoroutineScope()
     val lvl = floor(st.zoom).toInt().coerceIn(2, 19)
     val scale = 2.0.pow(st.zoom - lvl)
-    Box(modifier.clip(RoundedCornerShape(0.dp)).background(Color(0xFF0B0B0B)).onSizeChanged { st.size = it }
-        .pointerInput(Unit) {
+    Box(modifier.clip(RoundedCornerShape(0.dp)).background(Color.Black).onSizeChanged { st.size = it }
+        .then(if (!showZoom) Modifier else Modifier.pointerInput(Unit) {
             detectTransformGestures { centroid, pan, zoomCh, _ ->
                 val before = st.toGeo(centroid)
                 st.zoom = (st.zoom + ln(zoomCh.toDouble()) / ln(2.0)).coerceIn(3.0, 18.5)
@@ -135,7 +135,7 @@ fun MapView(st: MapState, pins: List<Pin>, modifier: Modifier = Modifier, onTap:
                     st.lat += before.first - after.first; st.lon += before.second - after.second
                 }
             }
-        }
+        })
         .pointerInput(onTap) { detectTapGestures { p -> onTap?.let { val (a, b) = st.toGeo(p); it(a, b) } } }
     ) {
         Canvas(Modifier.fillMaxSize()) {
@@ -169,7 +169,7 @@ fun MapView(st: MapState, pins: List<Pin>, modifier: Modifier = Modifier, onTap:
             }
         }
         Text("© OpenStreetMap", color = Color(0x88FFFFFF), fontSize = 9.sp, modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp))
-        Column(Modifier.align(Alignment.CenterEnd).padding(10.dp)) {
+        if (showZoom) Column(Modifier.align(Alignment.CenterEnd).padding(10.dp)) {
             SmallFloatingActionButton({ st.zoom = (st.zoom + 1).coerceAtMost(18.5) }, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { Icon(Icons.Filled.Add, null) }
             Spacer(Modifier.height(8.dp))
             SmallFloatingActionButton({ st.zoom = (st.zoom - 1).coerceAtLeast(3.0) }, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { Icon(Icons.Filled.Remove, null) }
@@ -228,7 +228,7 @@ fun TopAppBarSimple(title: String, onClose: () -> Unit) {
 
 /** Otel sonuçları harita görünümü: fiyat etiketli pinler. */
 @Composable
-fun HotelMap(offers: List<Offer>, q: Query, modifier: Modifier, onOpen: (Offer) -> Unit) {
+fun HotelMap(offers: List<Offer>, q: Query, modifier: Modifier, compact: Boolean = false, onOpen: (Offer) -> Unit) {
     val st = remember { MapState(41.0, 29.0, 11.0) }
     val located = remember(q.key()) { mutableStateMapOf<String, Pair<Double, Double>>() }
     var center by remember { mutableStateOf<GeoHit?>(null) }
@@ -246,9 +246,9 @@ fun HotelMap(offers: List<Offer>, q: Query, modifier: Modifier, onOpen: (Offer) 
         }
     }
     val cheapest = list.firstOrNull()?.total
-    val pins = list.mapNotNull { o -> located[o.title]?.let { Pin(it.first, it.second, money(o.total), o.title, o.total == cheapest) } }
+    val pins = list.mapNotNull { o -> located[o.title]?.let { Pin(it.first, it.second, (if (o.title.length > 18) o.title.take(16) + "…" else o.title) + " · " + money(o.total), o.title, o.total == cheapest) } }
     Box(modifier) {
-        MapView(st, pins, Modifier.fillMaxSize(), onPin = { p -> list.firstOrNull { it.title == p.id }?.let(onOpen) })
+        MapView(st, pins, Modifier.fillMaxSize(), onPin = { p -> list.firstOrNull { it.title == p.id }?.let(onOpen) }, showZoom = !compact)
         Text("${pins.size}/${list.size} otel haritada", style = MaterialTheme.typography.labelSmall, color = Color.White,
             modifier = Modifier.align(Alignment.TopCenter).padding(8.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xCC000000)).padding(horizontal = 10.dp, vertical = 4.dp))
     }
@@ -273,5 +273,39 @@ object Loc {
             }
         }
         return last?.let { it.latitude to it.longitude }
+    }
+}
+
+
+/** Basit görsel yükleyici (bellek önbellekli, küçültülmüş). */
+object Img {
+    private val mem = LruCache<String, ImageBitmap>(60)
+    private val sem = Semaphore(4)
+    fun cached(u: String): ImageBitmap? = mem.get(u)
+    suspend fun load(u: String, maxPx: Int = 640): ImageBitmap? {
+        mem.get(u)?.let { return it }
+        return sem.withPermit {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val c = URL(u).openConnection() as HttpURLConnection
+                    c.setRequestProperty("User-Agent", WebEngine.UA); c.connectTimeout = 10000; c.readTimeout = 15000
+                    val bytes = c.inputStream.use { it.readBytes() }
+                    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+                    var ss = 1; while (o.outWidth / ss > maxPx * 2) ss *= 2
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = ss })?.asImageBitmap()
+                }.getOrNull()
+            }?.also { mem.put(u, it) }
+        }
+    }
+}
+
+@Composable
+fun NetImage(url: String, modifier: Modifier, placeholder: @Composable () -> Unit = {}) {
+    var bmp by remember(url) { mutableStateOf(Img.cached(url)) }
+    LaunchedEffect(url) { if (bmp == null && url.startsWith("http")) bmp = Img.load(url) }
+    androidx.compose.animation.Crossfade(bmp, modifier, label = "img") { b ->
+        if (b != null) androidx.compose.foundation.Image(b, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        else Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) { placeholder() }
     }
 }

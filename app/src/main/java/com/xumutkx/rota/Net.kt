@@ -155,7 +155,11 @@ leaves.forEach(function(l){var c=l.e;var found=null;
 var out=[];cards.forEach(function(x){
  var best=x.ps.slice().sort(function(a,b){return (b.fs-a.fs)||(b.v.length-a.v.length);})[0];
  var a=(x.el.tagName=='A'&&x.el.href)?x.el:x.el.querySelector('a[href]');
- out.push({p:best.v,t:(x.el.innerText||'').substring(0,900),h:a?a.href:''});});
+ var im='';var imgs=x.el.querySelectorAll('img');for(var q=0;q<imgs.length&&!im;q++){var g=imgs[q];
+  var cand=[g.currentSrc,g.src,g.getAttribute('data-src'),g.getAttribute('data-lazy-src'),g.getAttribute('data-original'),(g.getAttribute('srcset')||g.getAttribute('data-srcset')||'').split(',').pop().trim().split(' ')[0]];
+  for(var u=0;u<cand.length;u++){var v=cand[u];if(v&&/^https?:/.test(v)&&!/sprite|logo|icon|\.svg|data:|1x1|pixel/i.test(v)){im=v;break;}}}
+ if(!im){var bg=x.el.querySelectorAll('[style*="background-image"]');for(var q2=0;q2<bg.length&&!im;q2++){var mm=(bg[q2].getAttribute('style')||'').match(/url\(["']?(https?:[^"')]+)/);if(mm)im=mm[1];}}
+ out.push({p:best.v,t:(x.el.innerText||'').substring(0,900),h:a?a.href:'',i:im});});
 return JSON.stringify(out.slice(0,80));})()"""
 }
 
@@ -224,7 +228,7 @@ object Parse {
                 durs.getOrElse(0) { "" }, if (href.startsWith("http")) href else src.url(q),
                 fa = codes.getOrElse(0) { "" }, ta = codes.getOrElse(1) { "" },
                 dep2 = if (twoLegs) times[2] else "", arr2 = if (twoLegs) times[3] else "", dur2 = if (twoLegs) durs.getOrElse(1) { "" } else "",
-                stops2 = stops2, bag = bag, raw = lines.take(14).joinToString("\n")))
+                stops2 = stops2, bag = bag, raw = lines.take(14).joinToString("\n"), img = o.optString("i")))
         }
         return out.sortedBy { it.price }.take(25)
     }
@@ -434,7 +438,7 @@ object Api {
                 val x = a.getJSONObject(i)
                 val p = x.optJSONObject("total_rate")?.optDouble("extracted_lowest") ?: x.optJSONObject("rate_per_night")?.optDouble("extracted_lowest") ?: return@mapNotNull null
                 if (p.isNaN()) return@mapNotNull null
-                Offer("serph", "Google Hotels (API)", p, 0.0, x.optString("name"), listOf(x.optString("type"), x.optDouble("overall_rating").takeIf { !it.isNaN() }?.let { "★$it" } ?: "").filter { it.isNotEmpty() }.joinToString(" · "),
+                Offer("serph", "Google Hotels (API)", p, 0.0, x.optString("name"), img = x.optJSONArray("images")?.optJSONObject(0)?.optString("thumbnail") ?: "", sub =  listOf(x.optString("type"), x.optDouble("overall_rating").takeIf { !it.isNaN() }?.let { "★$it" } ?: "").filter { it.isNotEmpty() }.joinToString(" · "),
                     url = x.optString("link").ifEmpty { Sources.byId("ghotel")!!.url(q) },
                     lat = x.optJSONObject("gps_coordinates")?.optDouble("latitude") ?: 0.0, lon = x.optJSONObject("gps_coordinates")?.optDouble("longitude") ?: 0.0)
             }
