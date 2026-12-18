@@ -27,8 +27,8 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           V=$(grep -oP "versionName '\\K[^']+" app/build.gradle)
-          cp app/build/outputs/apk/release/*.apk /tmp/Rota-v$V.apk
-          ls -la /tmp/Rota-v$V.apk
-          gh release create "v$V-${{ github.run_number }}" /tmp/Rota-v$V.apk --target "${{ github.sha }}" --title "Rota v$V" --notes "Otomatik derleme" --latest
+          cp app/build/outputs/apk/release/*.apk /tmp/RotaBul-v$V.apk
+          ls -la /tmp/RotaBul-v$V.apk
+          gh release create "v$V-${{ github.run_number }}" /tmp/RotaBul-v$V.apk --target "${{ github.sha }}" --title "Rota Bul v$V" --notes "Otomatik derleme" --latest
       - uses: actions/upload-artifact@v4
-        with: { name: Rota, path: "app/build/outputs/apk/release/*.apk" }
+        with: { name: RotaBul, path: "app/build/outputs/apk/release/*.apk" }

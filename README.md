@@ -1,4 +1,4 @@
-# Rota
+# Rota Bul
 
 Uçak · otobüs · otel fiyat karşılaştırma (Android, Compose, AMOLED).
 
