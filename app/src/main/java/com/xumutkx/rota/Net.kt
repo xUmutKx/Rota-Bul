@@ -478,10 +478,24 @@ object Geo {
         return runCatching { parse(JSONObject(b)).copy(lat = lat, lon = lon) }.getOrNull()
     }
 
-    suspend fun locate(name: String, near: String): GeoHit? {
+    /** Photon (OSM) arama — konum önyargılı, hızlı. */
+    suspend fun photon(q: String, lat: Double?, lon: Double?): GeoHit? {
+        val u = "https://photon.komoot.io/api/?limit=1&q=" + java.net.URLEncoder.encode(q, "UTF-8") + (if (lat != null && lon != null) "&lat=$lat&lon=$lon" else "")
+        val b = Http.get(u, 10000, mapOf("User-Agent" to "RotaBul/1.0 (github.com/xUmutKx/Rota-Bul)")) ?: return null
+        return runCatching {
+            val f = JSONObject(b).getJSONArray("features").getJSONObject(0)
+            val c = f.getJSONObject("geometry").getJSONArray("coordinates"); val p = f.getJSONObject("properties")
+            GeoHit(p.optString("name"), listOf(p.optString("city"), p.optString("country")).filter { it.isNotEmpty() }.joinToString(", "), c.getDouble(1), c.getDouble(0), p.optString("osm_value"))
+        }.getOrNull()
+    }
+
+    suspend fun locate(name: String, near: String, cLat: Double? = null, cLon: Double? = null): GeoHit? {
         val k = "$name|$near"
         if (cache.containsKey(k)) return cache[k]
-        val r = search("$name, $near", false).firstOrNull()
+        fun close(g: GeoHit?) = g != null && (cLat == null || cLon == null || (Math.abs(g.lat - cLat) < 0.6 && Math.abs(g.lon - cLon) < 0.8))
+        var r: GeoHit? = photon("$name $near", cLat, cLon).takeIf { close(it) }
+        if (r == null) r = photon(name, cLat, cLon).takeIf { close(it) }
+        if (r == null) r = search("$name, $near", false).firstOrNull().takeIf { close(it) }
         cache[k] = r
         return r
     }

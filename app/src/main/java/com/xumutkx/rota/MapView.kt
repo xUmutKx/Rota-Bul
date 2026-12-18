@@ -56,21 +56,41 @@ object Tiles {
     val loaded = mutableStateMapOf<String, Boolean>()
     private val sem = Semaphore(6)
     private val busy = HashSet<String>()
+    private val failed = HashMap<String, Long>()
+    @Volatile private var hostIdx = 0
+    private val hosts = listOf(
+        "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        "https://tile.openstreetmap.de/{z}/{x}/{y}.png",
+        "https://a.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png",
+        "https://tile.opentopomap.org/{z}/{x}/{y}.png"
+    )
     fun get(k: String): ImageBitmap? = mem.get(k)
 
     suspend fun load(z: Int, x: Int, y: Int) {
         val k = "$z/$x/$y"
-        if (mem.get(k) != null || !synchronized(busy) { busy.add(k) }) return
+        if (mem.get(k) != null) return
+        val f = failed[k]; if (f != null && System.currentTimeMillis() - f < 15000) return
+        if (!synchronized(busy) { busy.add(k) }) return
         try {
             sem.withPermit {
                 val bmp = withContext(Dispatchers.IO) {
                     runCatching {
-                        val c = URL("https://tile.openstreetmap.org/$z/$x/$y.png").openConnection() as HttpURLConnection
-                        c.setRequestProperty("User-Agent", "RotaBul/1.0 (Android; github.com/xUmutKx/Rota-Bul)"); c.connectTimeout = 10000; c.readTimeout = 10000
-                        c.inputStream.use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
+                        var out: ImageBitmap? = null
+                        for (h in hosts.indices) {
+                            val i = (hostIdx + h) % hosts.size
+                            val b = runCatching {
+                                val c = URL(hosts[i].replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y")).openConnection() as HttpURLConnection
+                                c.setRequestProperty("User-Agent", "RotaBul/1.0 (Android app; github.com/xUmutKx/Rota-Bul)")
+                                c.setRequestProperty("Referer", "https://github.com/xUmutKx/Rota-Bul")
+                                c.connectTimeout = 8000; c.readTimeout = 10000
+                                if (c.responseCode != 200) null else c.inputStream.use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
+                            }.getOrNull()
+                            if (b != null) { hostIdx = i; out = b; break }
+                        }
+                        out
                     }.getOrNull()
                 }
-                if (bmp != null) { mem.put(k, bmp); loaded[k] = true }
+                if (bmp != null) { mem.put(k, bmp); loaded[k] = true } else failed[k] = System.currentTimeMillis()
             }
         } finally { synchronized(busy) { busy.remove(k) } }
     }
@@ -182,13 +202,16 @@ fun MapView(st: MapState, pins: List<Pin>, modifier: Modifier = Modifier, onTap:
 fun MapPickDialog(mode: Mode, onDismiss: () -> Unit, onPick: (code: String, name: String) -> Unit) {
     val st = remember { MapState(39.0, 35.0, 5.0) }
     val scope = rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var me by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    LaunchedEffect(Unit) { me = Loc.current(ctx); me?.let { st.lat = it.first; st.lon = it.second; st.zoom = 11.0 } }
     var pin by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var hit by remember { mutableStateOf<GeoHit?>(null) }
     var loading by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Scaffold(containerColor = Color.Black, topBar = { TopAppBarSimple("Haritadan seç", onDismiss) }) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
-                MapView(st, listOfNotNull(pin?.let { Pin(it.first, it.second, hit?.name ?: "…", "sel", true) }), Modifier.fillMaxSize(), onTap = { a, b ->
+                MapView(st, listOfNotNull(me?.let { Pin(it.first, it.second, "Sen", "__me") }, pin?.let { Pin(it.first, it.second, hit?.name ?: "…", "sel", true) }), Modifier.fillMaxSize(), onTap = { a, b ->
                     pin = a to b; hit = null; loading = true
                     scope.launch { hit = Geo.reverse(a, b, if (mode == Mode.HOTEL) 14 else 10); loading = false }
                 })
@@ -234,21 +257,28 @@ fun HotelMap(offers: List<Offer>, q: Query, modifier: Modifier, compact: Boolean
     var center by remember { mutableStateOf<GeoHit?>(null) }
     val list = offers.sortedBy { it.total }.distinctBy { it.title }.take(20)
     LaunchedEffect(q.key()) {
-        center = Geo.search(q.toName, false).firstOrNull()
+        center = Geo.photon(q.toName, null, null) ?: Geo.search(q.toName, false).firstOrNull()
         center?.let { st.lat = it.lat; st.lon = it.lon; st.zoom = 12.0 }
     }
     LaunchedEffect(q.key(), list.size) {
+        var w = 0; while (center == null && w < 8) { kotlinx.coroutines.delay(700); w++ }
         for (o in list) {
             if (located.containsKey(o.title)) continue
             if (o.lat != 0.0) { located[o.title] = o.lat to o.lon; continue }
-            val g = Geo.locate(o.title, q.toName)
-            if (g != null && (center == null || Math.abs(g.lat - center!!.lat) < 1.0)) located[o.title] = g.lat to g.lon
+            val c = center
+            val g = Geo.locate(o.title, q.toName, c?.lat, c?.lon)
+            if (g != null) located[o.title] = g.lat to g.lon
         }
     }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var me by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    LaunchedEffect(Unit) { me = Loc.current(ctx) }
     val cheapest = list.firstOrNull()?.total
-    val pins = list.mapNotNull { o -> located[o.title]?.let { Pin(it.first, it.second, (if (o.title.length > 18) o.title.take(16) + "…" else o.title) + " · " + money(o.total), o.title, o.total == cheapest) } }
+    val pins = listOfNotNull(me?.let { Pin(it.first, it.second, "Sen", "__me") }) + list.mapNotNull { o -> located[o.title]?.let { Pin(it.first, it.second, (if (o.title.length > 18) o.title.take(16) + "…" else o.title) + " · " + money(o.total), o.title, o.total == cheapest) } }
     Box(modifier) {
         MapView(st, pins, Modifier.fillMaxSize(), onPin = { p -> list.firstOrNull { it.title == p.id }?.let(onOpen) }, showZoom = !compact)
+        if (pins.none { it.id != "__me" }) Text(if (list.isEmpty()) "Otel bekleniyor…" else "Otellerin konumu bulunuyor…", color = Color.White,
+            modifier = Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp)).background(Color(0xCC000000)).padding(12.dp))
         Text("${pins.size}/${list.size} otel haritada", style = MaterialTheme.typography.labelSmall, color = Color.White,
             modifier = Modifier.align(Alignment.TopCenter).padding(8.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xCC000000)).padding(horizontal = 10.dp, vertical = 4.dp))
     }

@@ -106,6 +106,7 @@ fun WebScreen(url: String, title: String) {
     var paxPick by remember { mutableStateOf(false) }
     var codePick by remember { mutableStateOf(false) }
     var dark by remember { mutableStateOf(false) }
+    var payPick by remember { mutableStateOf(false) }
 
     BackHandler { val w = wv; if (w != null && w.canGoBack()) w.goBack() else Nav.back() }
 
@@ -124,6 +125,7 @@ fun WebScreen(url: String, title: String) {
                     actions = {
                         IconButton(onClick = { paxPick = true }) { Icon(Icons.Filled.PersonAdd, "Yolcu doldur") }
                         IconButton(onClick = { codePick = true }) { Icon(Icons.Filled.LocalOffer, "Kod") }
+                        IconButton(onClick = { payPick = true }) { Icon(Icons.Filled.CreditCard, "Kartla doldur") }
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, null) }
                         DropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem({ Text("Yenile") }, { menu = false; wv?.reload() }, leadingIcon = { Icon(Icons.Filled.Refresh, null) })
@@ -216,6 +218,13 @@ fun WebScreen(url: String, title: String) {
             confirmButton = { TextButton(onClick = { paxPick = false }) { Text("Kapat") } }
         )
     }
+    if (payPick) PayFillDialog(onFill = { js ->
+        wv?.evaluateJavascript(js) { r ->
+            val o = runCatching { org.json.JSONObject(org.json.JSONTokener(r).nextValue() as String) }.getOrNull()
+            val n = o?.optInt("n") ?: 0; val f = o?.optInt("f") ?: 0
+            Toast.makeText(ctx, if (n > 0) "$n kart alanı dolduruldu" else if (f > 0) "Kart alanları bankanın güvenli çerçevesinde; elle girmen gerekiyor" else "Bu sayfada kart alanı bulunamadı", Toast.LENGTH_LONG).show()
+        }
+    }) { payPick = false }
     if (codePick) {
         val acc = accountFor(cur)
         val codes = Store.accounts.flatMap { a -> a.codes.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }.map { a to it } }

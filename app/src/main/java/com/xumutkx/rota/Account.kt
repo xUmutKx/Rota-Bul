@@ -69,6 +69,8 @@ fun AccountScreen() {
                 RowItem(Icons.Filled.Groups, "Yolcular", "Pasaport, TC, mil numaraları — formları otomatik doldurur", onClick = { Nav.go(Screen.Passengers) })
             }
         }
+        item { SectionLabel("Kartlarım") }
+        item { CardsSection() }
         item { SectionLabel("Hesaplar") }
         item {
             Card2 {
