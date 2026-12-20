@@ -257,7 +257,7 @@ fun HotelMap(offers: List<Offer>, q: Query, modifier: Modifier, compact: Boolean
     var center by remember { mutableStateOf<GeoHit?>(null) }
     val list = offers.sortedBy { it.total }.distinctBy { it.title }.take(20)
     LaunchedEffect(q.key()) {
-        center = Geo.photon(q.toName, null, null) ?: Geo.search(q.toName, false).firstOrNull()
+        center = Geo.photon(dest(q), null, null) ?: Geo.search(dest(q), false).firstOrNull()
         center?.let { st.lat = it.lat; st.lon = it.lon; st.zoom = 12.0 }
     }
     LaunchedEffect(q.key(), list.size) {
@@ -266,7 +266,7 @@ fun HotelMap(offers: List<Offer>, q: Query, modifier: Modifier, compact: Boolean
             if (located.containsKey(o.title)) continue
             if (o.lat != 0.0) { located[o.title] = o.lat to o.lon; continue }
             val c = center
-            val g = Geo.locate(o.title, q.toName, c?.lat, c?.lon)
+            val g = Geo.locate(o.title, dest(q), c?.lat, c?.lon)
             if (g != null) located[o.title] = g.lat to g.lon
         }
     }

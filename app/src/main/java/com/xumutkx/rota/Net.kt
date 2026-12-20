@@ -195,6 +195,7 @@ object Parse {
             val lines = text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
             val times = TIME.findAll(text).map { it.value }.toList()
             if (mode != Mode.HOTEL && times.isEmpty()) continue
+            if (mode == Mode.HOTEL && wrongCity(text, q.toName)) continue
             val company = AIRLINES.firstOrNull { text.contains(it, ignoreCase = true) }
             val title = when (mode) {
                 Mode.HOTEL -> hotelName(lines) ?: continue
@@ -251,6 +252,17 @@ object Parse {
         val area = lines.firstOrNull { it != title && it.length in 3..40 && !JUNK.containsMatchIn(it) && !it.contains(title) && it.count { c -> c.isDigit() } == 0 && !it.contains("₺") }
         val extras = lines.filter { Regex("ücretsiz iptal|tümüyle geri ödemeli|kahvaltı dahil|breakfast", RegexOption.IGNORE_CASE).containsMatchIn(it) }.distinct().take(1)
         return (listOfNotNull(rating?.let { "★$it" }, reviews, area) + extras).joinToString(" · ")
+    }
+
+    private val CITY_NAMES by lazy { (Places.busData.map { it.city } + Places.all.map { it.city }).map { Places.norm(it) }.filter { it.length >= 4 }.distinct() }
+
+    /** Kart başka bir şehri anıyor ve aranan şehri hiç anmıyorsa (ör. Eskişehir ararken İstanbul oteli) atılır. */
+    fun wrongCity(text: String, target: String): Boolean {
+        val t = Places.norm(target.substringBefore(','))
+        if (t.length < 3 || CITY_NAMES.none { it == t }) return false
+        val low = Places.norm(text)
+        if (low.contains(t)) return false
+        return CITY_NAMES.any { it != t && !t.contains(it) && !it.contains(t) && Regex("(^|[^a-z])" + Regex.escape(it) + "([^a-z]|$)").containsMatchIn(low) }
     }
 
     private val TRMONTHS = listOf("ocak", "şubat", "mart", "nisan", "mayıs", "haziran", "temmuz", "ağustos", "eylül", "ekim", "kasım", "aralık")
@@ -429,7 +441,7 @@ object Api {
 
     suspend fun serpHotels(q: Query): List<Offer> {
         val key = Store.settings.serpKey; if (key.isBlank()) return emptyList()
-        val u = "https://serpapi.com/search.json?engine=google_hotels&q=" + java.net.URLEncoder.encode((if (q.hostel) "hostel " else "hotel ") + q.toName, "UTF-8") +
+        val u = "https://serpapi.com/search.json?engine=google_hotels&q=" + java.net.URLEncoder.encode((if (q.hostel) "hostel " else "hotel ") + dest(q), "UTF-8") +
             "&check_in_date=${q.date}&check_out_date=${q.ret}&adults=${q.adults}&currency=TRY&hl=tr&gl=tr&sort_by=3&api_key=$key"
         val body = Http.get(u, 25000) ?: return emptyList()
         return runCatching {

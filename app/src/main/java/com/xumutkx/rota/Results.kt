@@ -571,30 +571,36 @@ fun HourStrip(offers: List<Offer>, sel: Int, onSel: (Int) -> Unit) {
 
 @Composable
 fun SearchingAnim(mode: Mode, done: Int, total: Int) {
+    val target = if (total == 0) 0.05f else (0.06f + 0.88f * done / total)
+    val prog by animateFloatAsState(target, tween(1200, easing = FastOutSlowInEasing), label = "p")
     val t = rememberInfiniteTransition(label = "s")
-    val x by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Restart), label = "x")
-    val a by t.animateFloat(0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "a")
+    val bob by t.animateFloat(-1f, 1f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b")
+    val glow by t.animateFloat(0.25f, 0.6f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "g")
     val c = MaterialTheme.colorScheme.onSurface
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         BoxWithConstraints(Modifier.fillMaxWidth().height(56.dp)) {
             val w = maxWidth
             androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                val y = size.height / 2
-                var px = 0f
-                while (px < size.width) { drawLine(c.copy(alpha = 0.25f), androidx.compose.ui.geometry.Offset(px, y), androidx.compose.ui.geometry.Offset(px + 14f, y), strokeWidth = 4f); px += 28f }
-                drawCircle(c.copy(alpha = a), 7f, androidx.compose.ui.geometry.Offset(10f, y))
-                drawCircle(c.copy(alpha = a), 7f, androidx.compose.ui.geometry.Offset(size.width - 10f, y))
+                val y = size.height / 2; val x0 = 10f; val x1 = size.width - 10f; val xp = x0 + (x1 - x0) * prog
+                drawLine(c.copy(alpha = 0.12f), androidx.compose.ui.geometry.Offset(x0, y), androidx.compose.ui.geometry.Offset(x1, y), strokeWidth = 3f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(c.copy(alpha = 0.55f), androidx.compose.ui.geometry.Offset(x0, y), androidx.compose.ui.geometry.Offset(xp, y), strokeWidth = 3f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawCircle(c, 6f, androidx.compose.ui.geometry.Offset(x0, y))
+                drawCircle(c.copy(alpha = glow), 10f, androidx.compose.ui.geometry.Offset(x1, y))
+                drawCircle(c.copy(alpha = 0.35f), 5f, androidx.compose.ui.geometry.Offset(x1, y))
             }
-            Icon(modeIcon(mode), null, Modifier.offset(x = (w - 32.dp) * x, y = 12.dp).size(32.dp).rotate(if (mode == Mode.FLIGHT) 90f else 0f))
+            Icon(modeIcon(mode), null, Modifier.offset(x = (w - 28.dp) * prog, y = 14.dp + (3 * bob).dp).size(28.dp).rotate(if (mode == Mode.FLIGHT) 90f else 0f))
         }
-        Text("Aranıyor · $done/$total kaynak", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text("Aranıyor", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        AnimatedContent(done, transitionSpec = { (fadeIn(tween(300)) + slideInVertically { it / 2 }) togetherWith fadeOut(tween(200)) }, label = "n") { d ->
+            Text("$d / $total kaynak tamamlandı", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
 @Composable
 fun SkeletonCard() {
     val t = rememberInfiniteTransition(label = "sk")
-    val a by t.animateFloat(0.04f, 0.12f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "a")
+    val a by t.animateFloat(0.04f, 0.10f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "a")
     val c = MaterialTheme.colorScheme.onSurface.copy(alpha = a)
     Card2 {
         Row(verticalAlignment = Alignment.CenterVertically) {

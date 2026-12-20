@@ -19,6 +19,41 @@ private fun d(q: Query, p: String) = fmtDate(q.date, p)
 private fun r(q: Query, p: String) = if (q.ret.isEmpty()) "" else fmtDate(q.ret, p)
 private fun busSlug(q: Query) = "${q.from}-${q.to}"
 
+val COUNTRY_EN = mapOf(
+    "TR" to "Turkey", "CY" to "Cyprus", "NL" to "Netherlands", "GB" to "United Kingdom", "FR" to "France", "DE" to "Germany", "AT" to "Austria",
+    "CH" to "Switzerland", "BE" to "Belgium", "IT" to "Italy", "ES" to "Spain", "PT" to "Portugal", "GR" to "Greece", "BG" to "Bulgaria",
+    "RO" to "Romania", "HU" to "Hungary", "CZ" to "Czechia", "PL" to "Poland", "DK" to "Denmark", "SE" to "Sweden", "NO" to "Norway",
+    "FI" to "Finland", "IE" to "Ireland", "RS" to "Serbia", "AL" to "Albania", "BA" to "Bosnia and Herzegovina", "LT" to "Lithuania",
+    "LV" to "Latvia", "MT" to "Malta", "GE" to "Georgia", "AZ" to "Azerbaijan", "AM" to "Armenia", "RU" to "Russia", "AE" to "United Arab Emirates",
+    "QA" to "Qatar", "BH" to "Bahrain", "KW" to "Kuwait", "SA" to "Saudi Arabia", "OM" to "Oman", "JO" to "Jordan", "EG" to "Egypt",
+    "IL" to "Israel", "LB" to "Lebanon", "IR" to "Iran", "UZ" to "Uzbekistan", "KZ" to "Kazakhstan", "IN" to "India", "LK" to "Sri Lanka",
+    "NP" to "Nepal", "BD" to "Bangladesh", "TH" to "Thailand", "MY" to "Malaysia", "SG" to "Singapore", "ID" to "Indonesia", "VN" to "Vietnam",
+    "PH" to "Philippines", "HK" to "Hong Kong", "CN" to "China", "KR" to "South Korea", "JP" to "Japan", "TW" to "Taiwan", "ET" to "Ethiopia",
+    "KE" to "Kenya", "ZA" to "South Africa", "MA" to "Morocco", "TN" to "Tunisia", "DZ" to "Algeria", "NG" to "Nigeria", "US" to "United States",
+    "CA" to "Canada", "MX" to "Mexico", "BR" to "Brazil", "AR" to "Argentina", "CO" to "Colombia", "PE" to "Peru", "PA" to "Panama",
+    "AU" to "Australia", "NZ" to "New Zealand"
+)
+
+/** Ülke kodu: Türkiye illeri, havalimanı şehirleri. */
+fun countryOf(name: String): String? {
+    val n = Places.norm(name.substringBefore(','))
+    if (Places.busData.any { Places.norm(it.city) == n }) return "TR"
+    return Places.all.firstOrNull { Places.norm(it.city) == n }?.country
+}
+
+/** Siteler yanlış ülke/il seçmesin: "Eskişehir" → "Eskişehir, Turkey". */
+fun dest(q: Query): String {
+    if (q.toName.contains(',')) return q.toName
+    val c = countryOf(q.toName) ?: return q.toName
+    return "${q.toName}, ${COUNTRY_EN[c] ?: c}"
+}
+
+fun ascii(s: String) = s.replace('ı', 'i').replace('İ', 'I').replace('ş', 's').replace('Ş', 'S').replace('ğ', 'g').replace('Ğ', 'G')
+    .replace('ü', 'u').replace('Ü', 'U').replace('ö', 'o').replace('Ö', 'O').replace('ç', 'c').replace('Ç', 'C').replace('â', 'a')
+
+/** Kayak/Momondo yol biçimi: Eskisehir,Turkey */
+private fun pathDest(q: Query) = enc(ascii(dest(q)).replace(", ", ",")).replace("+", "%20").replace("%2C", ",")
+
 object Sources {
     val all: List<Source> = listOf(
         // ---------------- FLIGHTS ----------------
@@ -91,35 +126,35 @@ object Sources {
 
         // ---------------- HOTEL ----------------
         Source("booking", "Booking.com", Mode.HOTEL, 0, true) { q ->
-            "https://www.booking.com/searchresults.tr.html?ss=${enc(q.toName)}&checkin=${q.date}&checkout=${q.ret}&group_adults=${q.adults}&no_rooms=1&group_children=0&order=price&selected_currency=TRY" +
+            "https://www.booking.com/searchresults.tr.html?ss=${enc(dest(q))}&checkin=${q.date}&checkout=${q.ret}&group_adults=${q.adults}&no_rooms=1&group_children=0&order=price&selected_currency=TRY" +
                 (if (q.hostel) "&nflt=ht_id%3D203" else "")
         },
         Source("ghotel", "Google Hotels", Mode.HOTEL, 0, true) { q ->
-            "https://www.google.com/travel/search?q=" + enc((if (q.hostel) "hostels in " else "hotels in ") + "${q.toName} ${q.date} to ${q.ret}") + "&hl=en&gl=TR&curr=TRY"
+            "https://www.google.com/travel/search?q=" + enc((if (q.hostel) "hostels in " else "hotels in ") + "${dest(q)} ${q.date} to ${q.ret}") + "&hl=en&gl=TR&curr=TRY"
         },
         Source("hotelscom", "Hotels.com", Mode.HOTEL, 0, true) { q ->
-            "https://tr.hotels.com/Hotel-Search?destination=${enc(q.toName)}&startDate=${q.date}&endDate=${q.ret}&adults=${q.adults}&rooms=1&sort=PRICE_LOW_TO_HIGH"
+            "https://tr.hotels.com/Hotel-Search?destination=${enc(dest(q))}&startDate=${q.date}&endDate=${q.ret}&adults=${q.adults}&rooms=1&sort=PRICE_LOW_TO_HIGH"
         },
         Source("kayakh", "Kayak Otel", Mode.HOTEL, 0, true) { q ->
-            "https://www.kayak.com.tr/hotels/${enc(q.toName)}/${q.date}/${q.ret}/${q.adults}adults?sort=price_a"
+            "https://www.kayak.com.tr/hotels/${pathDest(q)}/${q.date}/${q.ret}/${q.adults}adults?sort=price_a"
         },
         Source("hostelworld", "Hostelworld", Mode.HOTEL, 0, true, "Hostel, kadın yatakhanesi") { q ->
-            "https://www.hostelworld.com/pwa/s?q=${enc(q.toName)}&from=${q.date}&to=${q.ret}&guests=${q.adults}&sort=price"
+            "https://www.hostelworld.com/pwa/s?q=${enc(dest(q))}&from=${q.date}&to=${q.ret}&guests=${q.adults}&sort=price"
         },
         Source("agoda", "Agoda", Mode.HOTEL, 0, false) { q ->
-            "https://www.agoda.com/tr-tr/search?textToSearch=${enc(q.toName)}&checkIn=${q.date}&checkOut=${q.ret}&adults=${q.adults}&rooms=1&sort=priceLowToHigh&currency=TRY"
+            "https://www.agoda.com/tr-tr/search?textToSearch=${enc(dest(q))}&checkIn=${q.date}&checkOut=${q.ret}&adults=${q.adults}&rooms=1&sort=priceLowToHigh&currency=TRY"
         },
         Source("expediah", "Expedia Otel", Mode.HOTEL, 0, false) { q ->
-            "https://www.expedia.com/Hotel-Search?destination=${enc(q.toName)}&startDate=${q.date}&endDate=${q.ret}&adults=${q.adults}&sort=PRICE_LOW_TO_HIGH"
+            "https://www.expedia.com/Hotel-Search?destination=${enc(dest(q))}&startDate=${q.date}&endDate=${q.ret}&adults=${q.adults}&sort=PRICE_LOW_TO_HIGH"
         },
         Source("momondoh", "Momondo Otel", Mode.HOTEL, 0, false) { q ->
-            "https://www.momondo.com.tr/hotel-search/${enc(q.toName)}/${q.date}/${q.ret}/${q.adults}adults?sort=price_a"
+            "https://www.momondo.com.tr/hotel-search/${pathDest(q)}/${q.date}/${q.ret}/${q.adults}adults?sort=price_a"
         },
         Source("airbnb", "Airbnb", Mode.HOTEL, 0, false) { q ->
-            "https://www.airbnb.com.tr/s/${enc(q.toName)}/homes?checkin=${q.date}&checkout=${q.ret}&adults=${q.adults}"
+            "https://www.airbnb.com.tr/s/${enc(dest(q))}/homes?checkin=${q.date}&checkout=${q.ret}&adults=${q.adults}"
         },
-        Source("triph", "Trip.com Otel", Mode.HOTEL, -1, true) { q -> "https://tr.trip.com/hotels/list?keyword=${enc(q.toName)}&checkin=${q.date}&checkout=${q.ret}&adult=${q.adults}" },
-        Source("trivago", "Trivago", Mode.HOTEL, -1, true) { q -> "https://www.trivago.com.tr/tr/srl?search=" + enc(q.toName) },
+        Source("triph", "Trip.com Otel", Mode.HOTEL, -1, true) { q -> "https://tr.trip.com/hotels/list?keyword=${enc(dest(q))}&checkin=${q.date}&checkout=${q.ret}&adult=${q.adults}" },
+        Source("trivago", "Trivago", Mode.HOTEL, -1, true) { q -> "https://www.trivago.com.tr/tr/srl?search=" + enc(dest(q)) },
         Source("etstur", "Etstur", Mode.HOTEL, -1, true, "Yurt içi") { _ -> "https://www.etstur.com/" },
         Source("jolly", "Jolly", Mode.HOTEL, -1, true, "Yurt içi") { _ -> "https://www.jollytur.com/" },
         Source("otelz", "Otelz", Mode.HOTEL, -1, true, "Yurt içi") { _ -> "https://www.otelz.com/" },
